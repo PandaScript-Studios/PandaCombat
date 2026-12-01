@@ -53,4 +53,6 @@ Restarts (`/restart`) never count as combat logging. Add kick causes or reason t
 
 ## Networks
 
-Put every server on the same MySQL database and give each a different `server-name`. Stats, PvP settings and the time left on a tag then follow players between servers. A combat logger belongs to the server it stood on: if it was killed, the player is punished the next time they join that server.
+Put every server on the same MySQL database and give each a different `server-name`. PandaCombat refuses to start on MySQL while `server-name` is `default`, and stops if another running server already holds the same name. Stats and PvP settings follow players between servers. A combat logger belongs to the server it stood on: if it was killed, the player is punished the next time they join that server.
+
+Tags don't follow a `/server` switch. Switching servers while tagged counts as logging out, and the stand-in left on the old server is the punishment. The command blocker can't see proxy commands, so `/server` can't be blocked from PandaCombat. Inventory-sync plugins (HuskSync and similar) aren't supported with the `npc` punishment; use `kill` on those networks.

@@ -13,7 +13,7 @@ After editing `config.yml`, run `/combat doctor` and then `/combat reload`. Chan
 | `storage.mysql.host`, `port`, `database`, `username`, `password` | `localhost`, `3306`, `pandacombat`, `root`, `''` | MySQL connection |
 | `storage.mysql.pool-size` | `4` | Database connections |
 | `storage.mysql.parameters` | `useSSL=false` | Extra JDBC URL parameters |
-| `server-name` | `default` | Must be different on each server sharing one MySQL database |
+| `server-name` | `default` | Must be different on each server sharing one MySQL database. With MySQL, `default` is refused, and a name another running server holds stops the plugin. |
 | `update-checker` | `true` | Check for new versions at start and every 6 hours |
 
 ## Tagging
@@ -42,7 +42,7 @@ After editing `config.yml`, run `/combat doctor` and then `/combat reload`. Chan
 | `combat-log.exempt-kick-reasons` | `[]` | Kicks whose reason contains one of these texts aren't punished |
 | `combat-log.exempt-timeout` | `false` | `true`: a lost connection isn't punished |
 
-The stand-in has the player's health, name, armour and held items. While it stands, the chunk stays loaded. If a WorldGuard region or another plugin stops the spawn, the player isn't punished and the console says why.
+The stand-in has the player's health, name, armour and held items, and never uses a totem. While it stands, the chunk stays loaded. If a WorldGuard region or another plugin stops the spawn, or the fallback mob is a monster in a peaceful world, the player is killed instead and the console says why.
 
 ## Command blocker
 
@@ -84,7 +84,7 @@ Each entry under `item-rules` is `{mode: allow|block|cooldown, seconds: N}` and 
 | `safe-zones.wall.block` | `red_stained_glass` | The wall block |
 | `safe-zones.wall.radius` | `6` | How far around the player the wall is drawn (1 to 12) |
 
-Built-in zones also turn PvP off inside them. Tagged players are pushed back when they walk in, their pearls and chorus fruit can't land inside, and anyone found inside a zone while tagged is moved back to where they last stood outside.
+Built-in zones also turn PvP off inside them. Tagged players are pushed back when they walk in, their pearls and chorus fruit can't land inside, portals whose exit is in a zone don't work for them (on Folia, which has no portal event, they are sent straight back instead), and anyone found inside a zone while tagged is moved back to where they last stood outside, in any world.
 
 ## Protection and /pvp
 

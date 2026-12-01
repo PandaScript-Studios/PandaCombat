@@ -5,11 +5,23 @@ description: Common questions about PandaCombat.
 
 ## Can the combat logger duplicate or delete items?
 
-No. The player's items never leave their own save file until the stand-in dies; the stand-in carries copies. When it dies, the database records the death before the copies drop. When the owner next joins, their inventory is cleared and saved before the punishment is marked as done. If the server stops or crashes while a stand-in stands, the owner keeps everything and the leftover stand-in is removed when its chunk loads. This is tested by killing the server process (`kill -9`) with a stand-in alive and right after one is killed.
+No. The player's items never leave their own save file until the stand-in dies; the stand-in carries copies. When it dies, the database records the death before the copies drop. When the owner next joins, their inventory is cleared and saved before the punishment is marked as done. If the server stops or crashes while a stand-in stands, the owner keeps everything and the leftover stand-in is removed when its chunk loads. This is tested by killing the server process (`kill -9`) with a stand-in alive and right after one is killed, and by killing a stand-in while its owner is still logging in.
+
+## Can a crash lose items?
+
+If the server dies in the instant after a stand-in is killed, the death is already stored but the dropped items may not have been saved with the chunk. They are then lost, never duplicated. The `items` column of the `pc_loggers` table keeps a copy of what the stand-in carried, so an admin can give them back.
+
+## What happens to items on the cursor or in the crafting grid?
+
+Minecraft drops them on the ground when the player disconnects, so they aren't part of the stand-in.
+
+## What if the stand-in can't spawn?
+
+If a region flag or another plugin stops the spawn, or the fallback mob is a monster in a peaceful world, the player is killed on the spot instead, and the console says why. `/combat doctor` warns about peaceful worlds. The stand-in never uses a totem of undying.
 
 ## Does a restart punish everyone who was in combat?
 
-No. Plugins stop before players are disconnected, so a restart is never combat logging. Tags are saved and come back with the same time left when players rejoin. `/restart` kicks are exempt by default (`combat-log.exempt-kick-causes`).
+No. Plugins stop before players are disconnected, so a restart is never combat logging. Tags are saved and come back when players rejoin, minus the time they were offline. `/restart` kicks are exempt by default (`combat-log.exempt-kick-causes`).
 
 ## Why is the stand-in a husk?
 
@@ -17,7 +29,7 @@ Player-shaped mannequins exist from Minecraft 1.21.9. On 1.20.6 to 1.21.8 the st
 
 ## What about server networks?
 
-Put every server on one MySQL database and give each a different `server-name`. Stats, PvP settings and the time left on a tag follow players between servers. A stand-in belongs to the server it stood on; if it was killed, the punishment happens the next time the player joins that server. Switching servers through the proxy while tagged counts as logging out on the server they left.
+Put every server on one MySQL database and give each a different `server-name` (PandaCombat refuses `default` on MySQL and stops if another running server holds the name). Stats and PvP settings follow players between servers. A stand-in belongs to the server it stood on; if it was killed, the punishment happens the next time the player joins that server. Tags don't follow a `/server` switch: switching while tagged counts as logging out, and the stand-in on the old server is the punishment. The command blocker can't see proxy commands such as `/server`. Inventory-sync plugins (HuskSync and similar) aren't supported with the `npc` punishment; use `kill` on those networks.
 
 ## Do I need WorldGuard for safe zones?
 
@@ -35,6 +47,6 @@ Newbie protection uses the vanilla play-time statistic. Players who already have
 
 No. Entities that are players with `NPC` metadata are never tagged or protected.
 
-## Where are bStats statistics?
+## Does PandaCombat collect statistics?
 
-PandaCombat 1.0.0 sends no bStats data.
+It sends anonymous usage numbers to [bStats](https://bstats.org/plugin/bukkit/PandaCombat/35823) (server counts, storage type, punishment, timer display, WorldGuard use, newbie protection). Turn it off for all plugins in `plugins/bStats/config.yml`.

@@ -10,13 +10,13 @@ Docs: https://docs.pandascript.dev/pandacombat/ · Download: [BuiltByBit](https:
 
 - **Combat tag.** Hitting a player, shooting one, or hurting one with TNT, an end crystal or a respawn anchor you set off puts both of you in combat for 15 seconds. Each new hit restarts the timer. The tag ends on death, when it runs out, or by admin command or API.
 - **Visible timer** in the action bar, a boss bar, both or neither. Each player can switch theirs off with `/combat display`.
-- **Combat-logger NPC.** A tagged player who logs out leaves a stand-in with their name, skin (on 1.21.9+), armour and held item for 10 seconds. If it is killed, it drops their inventory and XP and they die when they next join. If it survives, it disappears and they keep everything. On 1.20.6 to 1.21.8 the stand-in is a mob you choose (a husk by default). Punishment can also be `kill` or `none`.
-- **Crash-safe loggers.** Logger state is in the database and NPCs carry a marker. A crash or restart at any point can't duplicate or delete items; leftover NPCs are removed at the next start. This is tested with `kill -9` (see "Testing").
-- **Tag survives restarts and server switches.** The time left is saved when a tagged player leaves and comes back when they join, on any server that shares the database.
+- **Combat-logger NPC.** A tagged player who logs out leaves a stand-in with their name, skin (on 1.21.9+), armour and held item for 10 seconds. If it is killed, it drops their inventory and XP and they die when they next join. If it survives, it disappears and they keep everything. On 1.20.6 to 1.21.8 the stand-in is a mob you choose (a husk by default). Punishment can also be `kill` or `none`. If the stand-in can't be spawned (a region flag blocks it, or the fallback mob in a peaceful world), the player is killed instead. The stand-in never uses a totem.
+- **Crash-safe loggers.** Logger state is in the database and NPCs carry a marker. A crash or restart can't duplicate items, and leftover NPCs are removed when their chunk loads. This is tested with `kill -9` (see "Testing").
+- **Tag survives restarts.** The time left is saved when a tagged player leaves and comes back when they rejoin; the timer keeps running while they are offline.
 - **Command blocker** while tagged, as a blacklist or whitelist. Aliases and namespaced forms (`/essentials:home`) are matched, and entries like `team home` block one subcommand.
 - **Item rules** while tagged: block or put on a cooldown ender pearls, chorus fruit, golden and enchanted golden apples, wind charges, maces, riptide tridents, firework rockets, elytra gliding, bows and crossbows; block totems. Cooldowns show the normal cooldown shade on the item.
 - **Potion effect bans** for the whole server, from any source, with a bypass permission per effect.
-- **Safe zones** without WorldGuard (`/combat zone`), plus WorldGuard regions with `pvp deny` when WorldGuard is installed. Tagged players can't walk, pearl or chorus into them. They see a wall at the edge that exists only on their screen, and the server pushes them back if a modified client walks through it.
+- **Safe zones** without WorldGuard (`/combat zone`), plus WorldGuard regions with `pvp deny` when WorldGuard is installed. Tagged players can't walk, pearl, chorus or take a portal into them. They see a wall at the edge that exists only on their screen, and the server pushes them back if a modified client walks through it.
 - **Newbie protection** for the first 60 minutes of play time, with a boss bar countdown. `/pvp` ends it early.
 - **PvP toggle** (`/pvp on|off`) with a cooldown. Worlds can force PvP on.
 - **Stats:** kills, deaths, K/D, streak and best streak, with cached leaderboards.
@@ -82,7 +82,7 @@ Aliases: `/pandacombat`, `/ct`.
 | Key | Default | Meaning |
 |---|---|---|
 | `storage.type` | `sqlite` | `sqlite` or `mysql` |
-| `server-name` | `default` | Unique per server when several share one MySQL database |
+| `server-name` | `default` | Unique per server when several share one MySQL database. With MySQL, `default` is refused, and a name already held by another running server stops the plugin. |
 | `tag.duration` | `15` | Seconds a tag lasts |
 | `tag.disabled-worlds` | `[]` | Worlds where nobody is tagged |
 | `tag.explosions.tnt` / `end-crystal` / `respawn-anchor` | `true` | Tag players hurt by explosions another player set off |
@@ -138,7 +138,13 @@ Thread rules (they matter on Folia): lookups by UUID are safe from any thread; m
 
 **Does the NPC duplicate items if the server crashes?** No. The player keeps their own items in their save file; the NPC only carries copies. The database records the NPC's death before the copies drop, and the owner's inventory is cleared and saved before the punishment is marked done. If the server stops or crashes while an NPC stands, the owner keeps everything and the NPC is removed at the next start.
 
-**What happens on a network?** With all servers on one MySQL database, stats, PvP settings and the remaining tag follow the player. A combat logger belongs to the server it was spawned on: the punishment for a killed logger is applied when the player next joins that server. Give each server its own `server-name`. Switching servers through the proxy while tagged counts as logging out.
+**Can a crash lose items?** If the server dies in the instant after a stand-in is killed, the database already says KILLED but the dropped items may not have been saved with the chunk. The items are then lost, never duplicated. The `items` column of `pc_loggers` keeps a copy of what the stand-in carried, so an admin can give them back.
+
+**What about items on the cursor or in the crafting grid?** Minecraft drops them on the ground when the player disconnects, so they aren't part of the stand-in.
+
+**What happens on a network?** With all servers on one MySQL database, stats and PvP settings follow the player. Each server needs its own `server-name`: PandaCombat refuses to start on MySQL with `default`, and stops if another running server already holds the name. A combat logger belongs to the server it was spawned on, and a killed logger is applied when the player next joins that server. Tags don't follow a `/server` switch: switching servers while tagged is logging out, and the stand-in on the old server is the punishment. The command blocker can't see proxy commands such as `/server`. Inventory-sync plugins (HuskSync and similar) aren't supported with the `npc` punishment; use `kill` on those networks.
+
+**Does it collect statistics?** Anonymous usage numbers go to [bStats](https://bstats.org/plugin/bukkit/PandaCombat/35823). Turn them off for all plugins in `plugins/bStats/config.yml`.
 
 **Do I need WorldGuard?** No. `/combat zone` makes safe zones on its own. If WorldGuard is installed, its `pvp deny` regions are safe zones too.
 
