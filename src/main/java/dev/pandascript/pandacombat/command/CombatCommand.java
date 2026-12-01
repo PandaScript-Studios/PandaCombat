@@ -309,16 +309,18 @@ public final class CombatCommand implements TabExecutor {
     }
 
     private void doctor(CommandSender sender) {
+        // The report is ready after the command has returned, too late for an RCON reply, so non-players get it in the console.
+        CommandSender to = sender instanceof Player ? sender : Bukkit.getConsoleSender();
         plugin.sched().async(() -> {
             Doctor.Report report = Doctor.run(plugin);
-            plugin.msg().send(sender, "doctor-header");
+            plugin.msg().send(to, "doctor-header");
             for (String p : report.problems()) {
-                plugin.msg().send(sender, "doctor-problem", "text", p);
+                plugin.msg().send(to, "doctor-problem", "text", p);
             }
             for (String n : report.notes()) {
-                plugin.msg().send(sender, "doctor-note", "text", n);
+                plugin.msg().send(to, "doctor-note", "text", n);
             }
-            plugin.msg().send(sender, report.problems().isEmpty() ? "doctor-ok" : "doctor-bad",
+            plugin.msg().send(to, report.problems().isEmpty() ? "doctor-ok" : "doctor-bad",
                     "count", String.valueOf(report.problems().size()));
         });
     }
