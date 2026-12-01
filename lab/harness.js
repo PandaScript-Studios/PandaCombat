@@ -803,9 +803,11 @@ async function takeover() {
   sql(`UPDATE pc_server_names SET session='intruder', heartbeat=${dbNow() + 600000} WHERE name='lab'`);
   check('takeover: noticed within a heartbeat', await waitFor(() => /Another server took over server-name 'lab'/.test(serverLog()), 12000));
   // Third review #1: the owner of a killed logger can't slip in with full inventory while the name is elsewhere.
-  let kicked = null;
-  try { await join('Alpha'); } catch (e) { kicked = e.message; }
-  check('takeover: the owner of a killed logger is held off while another server holds the name', /kicked/.test(kicked || ''), kicked);
+  let refused = null;
+  try { const a = await join('Alpha'); await quit(a); } catch (e) { refused = e.message; }
+  // Refused at prelogin; older clients see that as a closed connection rather than a kick.
+  check('takeover: the owner of a killed logger is held off while another server holds the name',
+    refused && /Alpha has a killed combat logger, but another server holds server-name 'lab'; refusing the login/.test(serverLog()), refused);
   // No NPC either: someone else's logout while the name is elsewhere is punished by death.
   const C = await join('Charlie');
   rcon('minecraft:clear Charlie', 'minecraft:give Charlie minecraft:diamond 3');
