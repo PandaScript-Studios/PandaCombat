@@ -420,7 +420,7 @@ public final class LoggerManager implements Listener {
             }
         } catch (SQLException e) {
             plugin.getLogger().log(Level.SEVERE, "Could not check " + player.getName() + "'s combat loggers; kicking them so nothing is duplicated", e);
-            player.kick(plugin.msg().get("login-failed"));
+            kickSoon(player);
             return JoinResult.FAILED;
         }
         if (killed.isEmpty()) {
@@ -465,8 +465,25 @@ public final class LoggerManager implements Listener {
     private JoinResult unavailable(Player player) {
         plugin.getLogger().severe(player.getName() + " has a killed combat logger, but another server holds server-name '"
                 + server() + "'; kicking them until this server has its name back.");
-        player.kick(plugin.msg().get("login-failed"));
+        kickSoon(player);
         return JoinResult.FAILED;
+    }
+
+    /**
+     * Prelogin (async): true if a killed logger waits for this player while another server holds this server-name.
+     * Such logins are refused here; {@link #onJoin} still catches the name being lost between prelogin and join.
+     */
+    public boolean heldOff(UUID player) throws SQLException {
+        return !plugin.serverName().held() && !storage().loggers(player, server(), KILLED).isEmpty();
+    }
+
+    /** Kicks a joining player. Folia can't remove a player during their own join event, so there it waits a tick. */
+    public void kickSoon(Player player) {
+        if (Sched.isFolia()) {
+            plugin.sched().entityLater(player, 1, () -> player.kick(plugin.msg().get("login-failed")));
+        } else {
+            player.kick(plugin.msg().get("login-failed"));
+        }
     }
 
     // ---- loaded and stray NPC entities

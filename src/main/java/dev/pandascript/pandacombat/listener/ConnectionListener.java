@@ -45,6 +45,12 @@ public final class ConnectionListener implements Listener {
             return;
         }
         try {
+            if (plugin.loggers().heldOff(e.getUniqueId())) {
+                plugin.getLogger().warning(e.getName() + " has a killed combat logger, but another server holds server-name '"
+                        + plugin.serverName().name() + "'; refusing the login until this server has its name back.");
+                e.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, plugin.msg().get("login-failed"));
+                return;
+            }
             load(e.getUniqueId(), e.getName());
         } catch (SQLException | IllegalStateException ex) {
             plugin.getLogger().log(Level.SEVERE, "Could not load " + e.getName() + " from the database; refusing the login", ex);
@@ -82,7 +88,7 @@ public final class ConnectionListener implements Listener {
         Profiles.Joining data = plugin.profiles().join(player.getUniqueId(), System.currentTimeMillis());
         if (data == null) {
             plugin.getLogger().severe(player.getName() + " joined without their PandaCombat data loaded; kicking them so nothing is lost");
-            player.kick(plugin.msg().get("login-failed"));
+            plugin.loggers().kickSoon(player);
             return;
         }
         LoggerManager.JoinResult loggers = plugin.loggers().onJoin(player);
