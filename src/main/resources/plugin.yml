@@ -1,0 +1,47 @@
+name: PandaCombat
+version: '${project.version}'
+main: dev.pandascript.pandacombat.PandaCombatPlugin
+api-version: '1.20'
+folia-supported: true
+author: PandaScript
+website: https://pandascript.dev
+description: Combat tagging with combat-logger NPCs, safe zones, newbie protection and PvP stats for Paper and Folia.
+softdepend: [PlaceholderAPI, WorldGuard]
+libraries:
+  - com.zaxxer:HikariCP:5.1.0
+  - org.xerial:sqlite-jdbc:3.46.1.3
+  - org.mariadb.jdbc:mariadb-java-client:3.4.1
+
+commands:
+  combat:
+    description: Combat status, stats, leaderboards and admin tools.
+    usage: /combat [display|stats|top|tag|untag|zone|reload|doctor]
+    aliases: [pandacombat, ct]
+    permission: pandacombat.use
+  pvp:
+    description: Turn your PvP on or off, or end your newbie protection.
+    usage: /pvp [on|off|status]
+    permission: pandacombat.pvp
+
+permissions:
+  pandacombat.use:
+    description: /combat, /combat stats and /combat top.
+    default: true
+  pandacombat.display:
+    description: Choose how your own combat timer is shown.
+    default: true
+  pandacombat.stats.others:
+    description: See other players' stats.
+    default: true
+  pandacombat.pvp:
+    description: Use /pvp.
+    default: true
+  pandacombat.bypass:
+    description: Never get combat tagged.
+    default: false
+  pandacombat.bypass.commands:
+    description: Use any command while tagged.
+    default: false
+  pandacombat.admin:
+    description: /combat tag, untag, zone, reload and doctor, and update notices.
+    default: op

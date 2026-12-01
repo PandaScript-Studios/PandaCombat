@@ -1,0 +1,9 @@
+target/
+*.iml
+.idea/
+.DS_Store
+.tools/
+lab/run*/
+lab/.rcon
+lab/node_modules/
+lab/jars/

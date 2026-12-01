@@ -1,0 +1,101 @@
+# Every PandaCombat message, in MiniMessage (https://docs.advntr.dev/minimessage/format.html).
+# Set a message to '' to turn it off. <prefix> is replaced by the prefix below.
+prefix: '<dark_gray>[<red>Combat</red>]</dark_gray>'
+
+# Tagging
+tagged: '<prefix> <red>You are in combat with <white><opponent></white>. Don''t log out for <white><seconds>s</white>.'
+tag-restored: '<prefix> <red>You are still in combat for <white><seconds>s</white>.'
+untagged: '<prefix> <green>You are no longer in combat.'
+timer-actionbar: '<red>In combat <dark_gray>|</dark_gray> <white><seconds>s</white>'
+timer-bossbar: '<red>In combat with <white><opponent></white> <dark_gray>|</dark_gray> <white><seconds>s</white>'
+status-tagged: '<prefix> <red>You are in combat with <white><opponent></white> for <white><seconds>s</white>.'
+status-free: '<prefix> <green>You are not in combat.'
+command-blocked: '<prefix> <red>You can''t use <white><command></white> in combat.'
+item-blocked: '<prefix> <red>You can''t use <white><item></white> in combat.'
+item-cooldown: '<prefix> <red>You can use <white><item></white> again in <white><seconds>s</white>.'
+zone-blocked: '<prefix> <red>You can''t enter a safe zone in combat.'
+
+# Combat logging
+combat-logged-npc: '<prefix> <white><player></white> <red>logged out in combat. Their body stays for <white><seconds>s</white>.'
+combat-logged-kill: '<prefix> <white><player></white> <red>logged out in combat and died.'
+logger-description: '<red>Combat logged'
+logger-killed: '<prefix> <green>You killed <white><player></white><green>''s combat logger.'
+logger-returned: '<prefix> <yellow>You came back in time: your stand-in is gone and you keep your items.'
+logger-punished: '<prefix> <red>You logged out in combat and <white><killer></white> killed your stand-in. You lost your items.'
+
+# Kill recap (sent to the victim)
+recap: '<prefix> <gray><white><killer></white> killed you with <white><weapon></white>, on <red><hearts>❤</red>. Armour: <white><armour></white>.'
+recap-fist: 'their fist'
+recap-no-armour: 'none'
+
+# PvP protection and /pvp
+protection-start: '<prefix> <green>You have PvP protection for <white><time></white> of play time. Type <white>/pvp</white> to end it early.'
+protection-over: '<prefix> <yellow>Your PvP protection has ended.'
+protection-bossbar: '<green>PvP protection <dark_gray>|</dark_gray> <white><time></white>'
+pvp-blocked-zone: '<prefix> <red>PvP is off here.'
+pvp-blocked-protected: '<prefix> <red><white><player></white> has newbie protection.'
+pvp-blocked-self-protected: '<prefix> <red>You have newbie protection. Type <white>/pvp</white> to end it.'
+pvp-blocked-off: '<prefix> <red><white><player></white> has PvP turned off.'
+pvp-blocked-self-off: '<prefix> <red>Your PvP is off. Type <white>/pvp on</white> to fight.'
+pvp-on: '<prefix> <green>Your PvP is now on.'
+pvp-off: '<prefix> <yellow>Your PvP is now off.'
+pvp-already-on: '<prefix> <gray>Your PvP is already on.'
+pvp-already-off: '<prefix> <gray>Your PvP is already off.'
+pvp-status: '<prefix> <gray>Your PvP is <white><state></white>.'
+pvp-status-protected: '<prefix> <gray>Your PvP is <white><state></white>, and you are protected for <white><time></white>.'
+pvp-protection-ended: '<prefix> <yellow>You ended your PvP protection.'
+pvp-toggle-disabled: '<prefix> <red>Turning PvP off is not allowed on this server.'
+pvp-tagged: '<prefix> <red>You can''t turn PvP off in combat.'
+pvp-cooldown: '<prefix> <red>You can change your PvP again in <white><seconds>s</white>.'
+pvp-usage: '<prefix> <gray>Usage: <white>/pvp [on|off|status]</white>'
+
+# /combat
+display-set: '<prefix> <gray>Combat timer display: <white><mode></white>.'
+display-unknown: '<prefix> <red>Choose actionbar, bossbar, both or none.'
+stats: '<prefix> <white><player></white> <gray>kills <white><kills></white>, deaths <white><deaths></white>, K/D <white><kdr></white>, streak <white><streak></white> (best <white><best_streak></white>)'
+top-header: '<prefix> <gray>Top <white><category></white>:'
+top-line: '<gray><position>. <white><player></white> <dark_gray>-</dark_gray> <white><value></white>'
+top-empty: '<gray>Nobody yet.'
+top-unknown: '<prefix> <red>Categories: kills, deaths, kdr, streak, best_streak.'
+help: |-
+  <prefix> <gray>/combat <dark_gray>-</dark_gray> your combat status
+  <gray>/combat display [actionbar|bossbar|both|none] <dark_gray>-</dark_gray> how your timer is shown
+  <gray>/combat stats [player] <dark_gray>-</dark_gray> PvP stats
+  <gray>/combat top [kills|deaths|kdr|streak|best_streak] <dark_gray>-</dark_gray> leaderboards
+  <gray>/pvp [on|off|status] <dark_gray>-</dark_gray> your PvP and newbie protection
+help-admin: |-
+  <prefix> <gray>/combat display|stats|top <dark_gray>-</dark_gray> as players
+  <gray>/combat tag \<player> [seconds] <dark_gray>-</dark_gray> put a player in combat
+  <gray>/combat untag \<player> <dark_gray>-</dark_gray> end a player's combat
+  <gray>/combat zone pos1|pos2|create \<name>|delete \<name>|list <dark_gray>-</dark_gray> safe zones
+  <gray>/combat reload <dark_gray>-</dark_gray> re-read config.yml, messages.yml and zones.yml
+  <gray>/combat doctor <dark_gray>-</dark_gray> check the setup
+admin-tagged: '<prefix> <gray>Tagged <white><player></white> for <white><seconds>s</white>.'
+admin-tag-failed: '<prefix> <red>Couldn''t tag <white><player></white> (another plugin cancelled it).'
+admin-untagged: '<prefix> <gray><white><player></white> is no longer in combat.'
+admin-not-tagged: '<prefix> <gray><white><player></white> isn''t in combat.'
+zone-pos: '<prefix> <gray><pos> set to <white><x> <y> <z></white>.'
+zone-need-pos: '<prefix> <red>Set pos1 and pos2 in the same world first with <white>/combat zone pos1</white> and <white>pos2</white>.'
+zone-bad-name: '<prefix> <red>Usage: <white>/combat zone create \<name></white> (letters, numbers, - and _).'
+zone-created: '<prefix> <green>Safe zone <white><zone></white> saved (<blocks> blocks).'
+zone-deleted: '<prefix> <gray>Safe zone <white><zone></white> deleted.'
+zone-unknown: '<prefix> <red>There is no safe zone <white><zone></white>.'
+zone-save-failed: '<prefix> <red>Couldn''t save zones.yml; see the console.'
+zone-list-header: '<prefix> <gray><count> safe zone(s):'
+zone-list-line: '<gray>- <white><zone></white> in <white><world></white> from <white><from></white> to <white><to></white>'
+zone-list-empty: '<prefix> <gray>No built-in safe zones. Create one with <white>/combat zone pos1</white>, <white>pos2</white> and <white>create \<name></white>.'
+reloaded: '<prefix> <green>Reloaded config.yml, messages.yml and zones.yml. Storage changes need a restart.'
+doctor-header: '<prefix> <gray>Doctor:'
+doctor-problem: '<red>✖ <text>'
+doctor-note: '<gray>• <text>'
+doctor-ok: '<green>✔ No problems found.'
+doctor-bad: '<red><count> problem(s) found.'
+
+# General
+no-permission: '<prefix> <red>You don''t have permission to do that.'
+players-only: '<prefix> <red>Only players can do that.'
+player-not-found: '<prefix> <red>No player called <white><player></white>.'
+bad-number: '<prefix> <red><white><value></white> is not a number above 0.'
+database-error: '<prefix> <red>The database didn''t answer; see the console.'
+login-failed: '<red>PandaCombat couldn''t load your data. Please try again in a moment.'
+update-available: '<prefix> <yellow>PandaCombat <white><version></white> is out (this server runs <current>).'

@@ -1,0 +1,136 @@
+# PandaCombat configuration. Full reference: https://docs.pandascript.dev/pandacombat/configuration
+# Times are in seconds. Run /combat doctor after editing, then /combat reload (storage changes need a restart).
+
+storage:
+  # sqlite (a file in this folder) or mysql (MySQL and MariaDB both work).
+  # Servers that share one MySQL database share stats, PvP settings and combat tags.
+  type: sqlite
+  mysql:
+    host: localhost
+    port: 3306
+    database: pandacombat
+    username: root
+    password: ''
+    pool-size: 4
+    parameters: 'useSSL=false'
+
+# A unique name for this server. Servers that share one MySQL database must each use a different name:
+# each server resolves only its own combat loggers.
+server-name: default
+
+update-checker: true
+
+tag:
+  duration: 15
+  # Worlds where nobody gets tagged.
+  disabled-worlds: []
+  # Who is tagged when a player hurts another player.
+  tag-attacker: true
+  tag-victim: true
+  # Tag players hurt by an explosion that another player set off.
+  explosions:
+    tnt: true
+    end-crystal: true
+    respawn-anchor: true
+
+display:
+  # How the combat timer is shown: actionbar, bossbar, both or none.
+  # Players can switch theirs off and on with /combat display.
+  mode: both
+  # Boss bar colour: pink, blue, red, green, yellow, purple or white.
+  bossbar-color: red
+
+combat-log:
+  # What happens to a tagged player who logs out: npc, kill or none.
+  #   npc:  a stand-in with their name, armour and held item stays for npc.duration seconds.
+  #         If it is killed it drops their inventory and XP and they die when they next join.
+  #         If it survives it disappears and they keep everything.
+  #   kill: they die on the spot and drop everything.
+  punishment: npc
+  npc:
+    duration: 10
+    # auto: a mannequin (player-shaped) on Minecraft 1.21.9 and newer, the fallback mob on older versions.
+    # mob: always the fallback mob.
+    entity: auto
+    # A mob type that can wear armour and hold items, and that doesn't burn in daylight.
+    fallback-mob: husk
+  # Kicks with these causes are not punished. Causes are listed at
+  # https://jd.papermc.io/paper/1.21.11/org/bukkit/event/player/PlayerKickEvent.Cause.html
+  exempt-kick-causes: [RESTART_COMMAND]
+  # Kicks whose reason contains one of these texts are not punished (not case-sensitive).
+  exempt-kick-reasons: []
+  # true: losing the connection (timing out) is not punished.
+  exempt-timeout: false
+
+command-blocker:
+  # blacklist: tagged players can't use the commands listed.
+  # whitelist: tagged players can use only the commands listed.
+  # Aliases are matched too (blocking "home" also blocks "essentials:home" and "homes" if it is an alias).
+  # An entry with a space, like "team home", blocks that subcommand only.
+  mode: blacklist
+  commands:
+    - spawn
+    - home
+    - warp
+    - tpa
+    - tpahere
+    - tpaccept
+    - back
+    - rtp
+    - wild
+    - enderchest
+    - ec
+    - fly
+    - logout
+    - hub
+    - lobby
+
+# What tagged players may use. mode: allow, block or cooldown (seconds).
+# Cooldowns show the normal cooldown shade on the item.
+item-rules:
+  ender-pearl: {mode: cooldown, seconds: 15}
+  chorus-fruit: {mode: cooldown, seconds: 15}
+  golden-apple: {mode: allow, seconds: 0}
+  enchanted-golden-apple: {mode: cooldown, seconds: 30}
+  # Totems can only be allowed or blocked.
+  totem: {mode: allow, seconds: 0}
+  wind-charge: {mode: allow, seconds: 0}
+  mace: {mode: allow, seconds: 0}
+  trident-riptide: {mode: allow, seconds: 0}
+  firework-rocket: {mode: allow, seconds: 0}
+  elytra: {mode: block, seconds: 0}
+  bow: {mode: allow, seconds: 0}
+  crossbow: {mode: allow, seconds: 0}
+
+# Potion effects nobody can have, from any source (potions, beacons, commands, plugins).
+# Example: [strength, invisibility]. Permission pandacombat.bypass.effect.<effect> lets a player keep one.
+banned-effects: []
+
+safe-zones:
+  # Treat WorldGuard regions with "pvp deny" as safe zones (when WorldGuard is installed).
+  worldguard: true
+  # Tagged players see a wall around safe zones near them. It exists only on their screen.
+  wall:
+    enabled: true
+    block: red_stained_glass
+    radius: 6
+
+newbie-protection:
+  enabled: true
+  # Protected until a player has played this many minutes. /pvp ends it early.
+  minutes: 60
+  bossbar: true
+
+pvp-toggle:
+  # Players can turn their own PvP off and on with /pvp.
+  enabled: true
+  cooldown: 30
+  # Worlds where PvP is always on: /pvp off and newbie protection don't apply there.
+  forced-worlds: []
+
+leaderboards:
+  # How often /combat top and the top placeholders are recalculated.
+  refresh-seconds: 300
+
+# After a PvP death, tell the victim their killer's health, weapon and armour.
+kill-recap: true

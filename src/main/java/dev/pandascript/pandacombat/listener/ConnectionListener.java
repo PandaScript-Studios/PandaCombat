@@ -1,0 +1,147 @@
+package dev.pandascript.pandacombat.listener;
+
+import dev.pandascript.pandacombat.PandaCombatPlugin;
+import dev.pandascript.pandacombat.api.PlayerCombatTagEvent;
+import dev.pandascript.pandacombat.config.Settings;
+import dev.pandascript.pandacombat.stats.Profile;
+import dev.pandascript.pandacombat.stats.Profiles;
+import dev.pandascript.pandacombat.storage.Storage;
+import dev.pandascript.pandacombat.tag.Tag;
+import dev.pandascript.pandacombat.util.Text;
+import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerKickEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+
+import java.sql.SQLException;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
+
+/** Loading players, combat logging on quit, and putting things back on join. */
+public final class ConnectionListener implements Listener {
+
+    private record Kick(String cause, String reason) {
+    }
+
+    private final PandaCombatPlugin plugin;
+    private final Map<UUID, Kick> kicks = new ConcurrentHashMap<>();
+
+    public ConnectionListener(PandaCombatPlugin plugin) {
+        this.plugin = plugin;
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPreLogin(AsyncPlayerPreLoginEvent e) {
+        if (e.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED) {
+            return;
+        }
+        try {
+            load(e.getUniqueId(), e.getName());
+        } catch (SQLException ex) {
+            plugin.getLogger().log(Level.SEVERE, "Could not load " + e.getName() + " from the database; refusing the login", ex);
+            e.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, plugin.msg().get("login-failed"));
+        }
+    }
+
+    /** Loads a player's profile, saved tag and waiting punishments. Not on a game thread. */
+    public void load(UUID uuid, String name) throws SQLException {
+        // A quick rejoin must see the writes from the last quit (saved tag, applied punishment).
+        plugin.storage().flush();
+        Storage.PlayerRow row = plugin.storage().loadPlayer(uuid, name);
+        Storage.SavedTag tag = plugin.storage().takeTag(uuid);
+        plugin.loggers().preload(uuid);
+        plugin.profiles().loaded(uuid, new Profiles.Joining(new Profile(row), tag));
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onJoin(PlayerJoinEvent e) {
+        joined(e.getPlayer());
+    }
+
+    /** Sets up a player who is now in the world. Player's thread. */
+    public void joined(Player player) {
+        Profiles.Joining data = plugin.profiles().join(player.getUniqueId());
+        if (data == null) {
+            plugin.getLogger().severe(player.getName() + " joined without their PandaCombat data loaded; kicking them so nothing is lost");
+            player.kick(plugin.msg().get("login-failed"));
+            return;
+        }
+        boolean punished = plugin.loggers().onJoin(player);
+        Storage.SavedTag saved = data.tag();
+        if (!punished && saved != null && saved.remainingMs() > 0) {
+            Player opponent = saved.opponent() == null ? null : Bukkit.getPlayer(saved.opponent());
+            plugin.combat().tag(player, opponent, saved.opponentName(), PlayerCombatTagEvent.Cause.RESTORED, saved.remainingMs());
+        }
+        plugin.protection().start(player);
+        plugin.effects().strip(player);
+        String newer = plugin.updates() == null ? null : plugin.updates().newer();
+        if (newer != null && player.hasPermission("pandacombat.admin")) {
+            plugin.msg().send(player, "update-available", "version", newer,
+                    "current", plugin.getPluginMeta().getVersion());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onKick(PlayerKickEvent e) {
+        kicks.put(e.getPlayer().getUniqueId(), new Kick(e.getCause().name(), Text.plain(e.reason()).toLowerCase(Locale.ROOT)));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onQuit(PlayerQuitEvent e) {
+        Player player = e.getPlayer();
+        UUID uuid = player.getUniqueId();
+        Kick kick = kicks.remove(uuid);
+        Tag tag = plugin.combat().get(uuid);
+        if (tag != null) {
+            Settings.Punishment punishment = Bukkit.isStopping() || exempt(kick, e.getReason())
+                    ? Settings.Punishment.NONE : plugin.settings().punishment;
+            if (punishment == Settings.Punishment.KILL) {
+                Bukkit.getServer().sendMessage(plugin.msg().get("combat-logged-kill", "player", player.getName()));
+                player.setHealth(0);
+            } else if (punishment == Settings.Punishment.NPC && plugin.loggers().spawn(player)) {
+                Bukkit.getServer().sendMessage(plugin.msg().get("combat-logged-npc", "player", player.getName(),
+                        "seconds", String.valueOf(plugin.settings().npcSeconds)));
+            }
+            Tag left = plugin.combat().detach(player);
+            if (left != null) {
+                long remaining = left.remaining(System.currentTimeMillis());
+                if (remaining > 0) {
+                    plugin.storage().saveTag(uuid, new Storage.SavedTag(remaining, left.opponent(), left.opponentName()));
+                }
+            }
+        }
+        plugin.protection().forget(player);
+        plugin.zones().forget(player);
+        plugin.itemRules().clear(player);
+        plugin.loggers().forget(uuid);
+        plugin.profiles().quit(uuid);
+    }
+
+    private boolean exempt(Kick kick, PlayerQuitEvent.QuitReason reason) {
+        Settings s = plugin.settings();
+        boolean timedOut = reason == PlayerQuitEvent.QuitReason.TIMED_OUT || (kick != null && "TIMEOUT".equals(kick.cause()));
+        if (timedOut && s.exemptTimeout) {
+            return true;
+        }
+        if (kick == null) {
+            return false;
+        }
+        if (s.exemptKickCauses.contains(kick.cause())) {
+            return true;
+        }
+        for (String text : s.exemptKickReasons) {
+            if (kick.reason().contains(text)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
