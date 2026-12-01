@@ -13,8 +13,17 @@ After editing `config.yml`, run `/combat doctor` and then `/combat reload`. Chan
 | `storage.mysql.host`, `port`, `database`, `username`, `password` | `localhost`, `3306`, `pandacombat`, `root`, `''` | MySQL connection |
 | `storage.mysql.pool-size` | `4` | Database connections |
 | `storage.mysql.parameters` | `useSSL=false` | Extra JDBC URL parameters |
-| `server-name` | `default` | Must be different on each server sharing one MySQL database. With MySQL, `default` is refused, and a name another running server holds stops the plugin. |
+| `server-name` | `default` | Must be different on each server sharing one MySQL database. See below. Changing it needs a restart; `/combat reload` keeps the old name. |
 | `update-checker` | `true` | Check for new versions at start and every 6 hours |
+
+### server-name
+
+Each server claims its `server-name` in the database while it runs and refreshes the claim every 5 seconds. On MySQL, `default` is refused.
+
+- A name held by another running server stops PandaCombat at startup with a message saying so.
+- A copy of a server folder (with the same `plugins/PandaCombat/instance-id`) counts as another server: delete `instance-id` in the copy and give it its own name.
+- After a crash, the restart waits up to 25 seconds for the old claim to lapse.
+- If another server takes the name over while this one runs, combat loggers stop here (players who log out in combat are killed instead) until the name is free again.
 
 ## Tagging
 

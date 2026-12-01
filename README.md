@@ -82,7 +82,7 @@ Aliases: `/pandacombat`, `/ct`.
 | Key | Default | Meaning |
 |---|---|---|
 | `storage.type` | `sqlite` | `sqlite` or `mysql` |
-| `server-name` | `default` | Unique per server when several share one MySQL database. With MySQL, `default` is refused, and a name already held by another running server stops the plugin. |
+| `server-name` | `default` | Unique per server when several share one MySQL database. With MySQL, `default` is refused. A name held by another running server (or by a copy of this server folder) stops the plugin. Changing it needs a restart. |
 | `tag.duration` | `15` | Seconds a tag lasts |
 | `tag.disabled-worlds` | `[]` | Worlds where nobody is tagged |
 | `tag.explosions.tnt` / `end-crystal` / `respawn-anchor` | `true` | Tag players hurt by explosions another player set off |

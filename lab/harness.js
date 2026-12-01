@@ -40,7 +40,9 @@ const logErrors = [];
 let started = false;
 function collectErrors() {
   if (!started) return; // the log on disk is from an earlier harness run
-  logErrors.push(...serverLog().split('\n').filter((l) => /(ERROR|SEVERE)/.test(l) && /PandaCombat|pandacombat/i.test(l)));
+  // The takeover scenario causes this one on purpose.
+  logErrors.push(...serverLog().split('\n').filter((l) => /(ERROR|SEVERE)/.test(l) && /PandaCombat|pandacombat/i.test(l)
+    && !/Another server took over server-name 'lab'/.test(l)));
 }
 async function startServer() {
   collectErrors();
@@ -678,30 +680,37 @@ async function npctotem() {
   check('npctotem: owner has no totem afterwards', count(A, 'totem_of_undying') === 0, items(A));
 }
 
-/** Review #7: "logged in from another location" must not kick the new session. */
+/** "Logged in from another location" must neither kick the new session nor end a tag (second review #1). */
 async function duplogin() {
   const first = await join('Delta');
+  if (!first.pvpReady) { first.chat('/pvp on'); await sleep(500); }
+  rcon('combat tag Delta 60'); await sleep(1000);
   let kicked = null;
   const second = await join('Delta');
   second.on('kicked', (r) => { kicked = r; });
   await sleep(3000);
   check('duplogin: the new session stays online', !second._client.ended && !kicked, JSON.stringify(kicked));
   check('duplogin: the old session was replaced', first._client.ended);
+  const d0 = second.chatLog.length;
+  second.chat('/combat'); await sleep(800);
+  check('duplogin: the new session is still tagged', chatHas(second, /You are in combat/, d0), second.chatLog.slice(d0).join(' | '));
   bots.Delta = second;
+  rcon('combat untag Delta');
   await quit(second);
 }
 
 /** Review #8: if the NPC can't exist (mob fallback in a peaceful world), the logout is punished with a kill. */
 async function peaceful() {
   const original = fs.readFileSync(runConfig, 'utf8');
-  fs.writeFileSync(runConfig, original.replace('entity: auto', 'entity: mob'));
+  // A slime is hostile but not a Monster: it must count as a mob that vanishes in peaceful too (second review #10).
+  fs.writeFileSync(runConfig, original.replace('entity: auto', 'entity: mob').replace('fallback-mob: husk', 'fallback-mob: slime'));
   rcon('combat reload', 'minecraft:difficulty peaceful'); await sleep(1000);
   let [A, B] = await loggerKit();
   await quit(A);
   await sleep(2000);
   check('peaceful: no NPC', !npcNear(B));
   check('peaceful: the logout is punished by death (drops on the ground)', groundItems(B, new Vec3(0, -60, 8)).length > 0 || count(B, 'diamond') > 0);
-  check('peaceful: warned in the console', /can't stay in the peaceful world world; Alpha is killed instead/.test(serverLog()));
+  check('peaceful: warned in the console', /\(slime\) can't stay in the peaceful world world; Alpha is killed instead/.test(serverLog()));
   fs.writeFileSync(runConfig, original);
   rcon('minecraft:difficulty easy', 'combat reload', 'minecraft:kill @e[type=minecraft:item]'); await sleep(1000);
   A = await join('Alpha'); await sleep(1500);
@@ -733,10 +742,81 @@ async function worldguard() {
   check('worldguard: doctor counts the region', chatHas(admin, /WorldGuard: 1 region\(s\) with pvp deny/), admin.chatLog.join(' | '));
 }
 
+const dbNow = () => Number(sql("SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"));
+
+/** server-name changes need a restart; /combat reload keeps the old one (second review #6). */
+async function rename() {
+  const original = fs.readFileSync(runConfig, 'utf8');
+  fs.writeFileSync(runConfig, original.replace('server-name: lab', 'server-name: renamed'));
+  rcon('combat reload'); await sleep(1000);
+  check('rename: reload says the new name needs a restart', /server-name changed to 'renamed'.*needs a restart/.test(serverLog()));
+  let [A, B] = await loggerKit();
+  await quit(A);
+  await waitFor(() => !!npcNear(B), 3000);
+  check('rename: loggers still use the name the server started with',
+    sql("SELECT server FROM pc_loggers WHERE name='Alpha' ORDER BY created DESC LIMIT 1") === 'lab');
+  fs.writeFileSync(runConfig, original);
+  rcon('combat reload');
+  await waitFor(() => !npcNear(B), 12000);
+  check('rename: no false takeover logged', !/took over server-name/.test(serverLog()));
+  A = await join('Alpha'); await sleep(1000);
+}
+
+/** Another server takes the name over: loggers stop until it is back (second review #7). */
+async function takeover() {
+  sql(`UPDATE pc_server_names SET session='intruder', heartbeat=${dbNow() + 600000} WHERE name='lab'`);
+  check('takeover: noticed within a heartbeat', await waitFor(() => /Another server took over server-name 'lab'/.test(serverLog()), 12000));
+  let [A, B] = await loggerKit();
+  const n0 = loggerStates('Alpha').length;
+  await quit(A);
+  await sleep(2000);
+  check('takeover: no NPC while the name is held elsewhere; the player is killed instead',
+    !npcNear(B) && loggerStates('Alpha').length === n0 && /another server holds server-name 'lab'. They are killed instead/.test(serverLog()));
+  rcon('minecraft:kill @e[type=minecraft:item]');
+  sql("UPDATE pc_server_names SET heartbeat=0 WHERE name='lab'");
+  check('takeover: the name comes back once the other holder goes quiet', await waitFor(() => /is this server's again/.test(serverLog()), 12000));
+  A = await join('Alpha'); await sleep(1000);
+}
+
+/** A crash that loses instance-id: the restart waits for the old claim to go stale instead of refusing (second review #8). */
+async function claimretry() {
+  for (const b of Object.values(bots)) { b._client.end(); delete bots[b.username]; }
+  await crashServer();
+  fs.rmSync(path.join(RUN, 'plugins/PandaCombat/instance-id'), { force: true });
+  await startServer();
+  check('claimretry: the restart waited for the old claim instead of turning itself off',
+    /waiting up to \d+ seconds/.test(serverLog()) && !/turning itself off/.test(serverLog()));
+}
+
+/** A copy of the server folder on the same database must not run as the same server (second review #2). */
+async function clone() {
+  const CL = path.join(__dirname, RUN_NAME + '-clone');
+  fs.rmSync(CL, { recursive: true, force: true });
+  fs.mkdirSync(path.join(CL, 'plugins'), { recursive: true });
+  for (const d of ['libraries', 'cache', 'versions']) if (fs.existsSync(path.join(RUN, d))) fs.symlinkSync(path.join(RUN, d), path.join(CL, d));
+  fs.symlinkSync(path.join(RUN, 'pandacombat-server.jar'), path.join(CL, 'pandacombat-server.jar'));
+  fs.writeFileSync(path.join(CL, 'eula.txt'), 'eula=true\n');
+  fs.writeFileSync(path.join(CL, 'server.properties'), fs.readFileSync(path.join(RUN, 'server.properties'), 'utf8')
+    .replace('server-port=25571', 'server-port=25581').replace('rcon.port=25671', 'rcon.port=25681'));
+  fs.copyFileSync(path.join(RUN, 'plugins/PandaCombat.jar'), path.join(CL, 'plugins/PandaCombat.jar'));
+  // Same plugin folder: same database, same server-name, same instance-id.
+  fs.symlinkSync(path.join(RUN, 'plugins/PandaCombat'), path.join(CL, 'plugins/PandaCombat'));
+  const java = path.join(execFileSync('brew', ['--prefix', 'openjdk@25']).toString().trim(), 'bin/java');
+  const out = fs.openSync(path.join(CL, 'latest-run.log'), 'w');
+  const child = require('child_process').spawn(java, ['-Xms512M', '-Xmx1G', '-jar', 'pandacombat-server.jar', '--nogui'], { cwd: CL, stdio: ['ignore', out, out], detached: true });
+  const cloneLog = () => fs.readFileSync(path.join(CL, 'latest-run.log'), 'utf8');
+  await waitFor(() => /turning itself off|PandaCombat \S+ ready on/.test(cloneLog()), 180000, 1000);
+  check('clone: the copied server refuses the name', /started from a copy of this server folder.*turning itself off/.test(cloneLog()),
+    (cloneLog().match(/.*PandaCombat.*(ready on|turning itself off).*/) || [''])[0]);
+  check('clone: the original keeps its name', !/took over server-name/.test(serverLog()));
+  process.kill(child.pid, 'SIGKILL');
+  fs.rmSync(CL, { recursive: true, force: true });
+}
+
 const steps = { setup, tag, blocker, items: items_, effects, protection, toggle, stats, display, zone, explosions,
-  npckill, npcexpire, npcreturn, kick, restart, crash1, crash2, boot, joinrace, tagabort, portal, npctotem, duplogin, peaceful, worldguard };
+  npckill, npcexpire, npcreturn, kick, restart, crash1, crash2, boot, joinrace, tagabort, portal, npctotem, duplogin, peaceful, worldguard, rename, takeover, claimretry, clone };
 const ALL = ['setup', 'tag', 'blocker', 'items', 'effects', 'protection', 'toggle', 'stats', 'display', 'zone', 'explosions',
-  'npckill', 'npcexpire', 'npcreturn', 'kick', 'joinrace', 'tagabort', 'npctotem', 'duplogin', 'peaceful', 'portal', 'restart', 'crash1', 'crash2'];
+  'npckill', 'npcexpire', 'npcreturn', 'kick', 'joinrace', 'tagabort', 'npctotem', 'duplogin', 'peaceful', 'portal', 'rename', 'takeover', 'restart', 'crash1', 'crash2', 'claimretry', 'clone'];
 
 (async () => {
   const which = process.argv[2] || 'all';
