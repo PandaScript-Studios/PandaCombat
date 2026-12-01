@@ -376,9 +376,11 @@ async function explosions() {
   rcon('combat untag Alpha', 'combat untag Bravo', 'minecraft:effect give Bravo minecraft:instant_health 1 5', 'minecraft:effect give Alpha minecraft:instant_health 1 5',
     'minecraft:fill -10 -61 -20 40 -61 30 minecraft:stone');
   await sleep(1000);
-  // End crystal hit by Alpha
+  // End crystal hit by Alpha (Bravo must be alive and healed after the TNT)
+  await waitFor(() => B.health >= 19 && A.health >= 19, 6000);
   rcon('minecraft:setblock 4 -61 14 minecraft:obsidian', 'minecraft:summon minecraft:end_crystal 4.5 -60 14.5 {ShowBottom:0b}');
   place('Alpha', 4, 17, 180); place('Bravo', 4, 12); await sleep(3000);
+  await waitFor(() => Object.values(A.entities).some((e) => e.name === 'end_crystal'), 4000);
   b0 = B.chatLog.length;
   const crystal = Object.values(A.entities).find((e) => e.name === 'end_crystal');
   if (crystal) A.attack(crystal); else log('no crystal seen');
@@ -633,7 +635,12 @@ async function portal() {
   A.on('respawn', onRespawn);
   rcon('minecraft:tp Alpha -7 -60 -16'); await sleep(7000);
   A.removeListener('respawn', onRespawn);
-  check('portal: tagged player can\'t take a portal into a safe zone (never left the overworld)', !inNether() && worldChanges === 0, `${A.game.dimension}, world changes ${worldChanges}`);
+  if (RUN_NAME === 'run-folia') {
+    // Folia fires no PlayerPortalEvent; the zone guard sends the player straight back instead.
+    check('portal: tagged player taking a portal into a safe zone is sent back (Folia)', !inNether(), `${A.game.dimension}, world changes ${worldChanges}`);
+  } else {
+    check('portal: tagged player can\'t take a portal into a safe zone (never left the overworld)', !inNether() && worldChanges === 0, `${A.game.dimension}, world changes ${worldChanges}`);
+  }
   check('portal: told why', chatHas(A, /can't enter a safe zone/, a0), A.chatLog.slice(a0).join(' | '));
   rcon('combat untag Alpha', 'minecraft:tp Alpha -9 -60 -12'); await sleep(1500);
   rcon('minecraft:tp Alpha -7 -60 -16');
