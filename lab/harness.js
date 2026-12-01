@@ -367,6 +367,11 @@ async function zone() {
 async function explosions() {
   const [A, B] = await ready('Alpha', 'Bravo');
   const tagged = async (from) => waitFor(() => chatHas(B, /in combat with Alpha/, from), 8000);
+  // Keep the bots alive through the blasts: a player who just respawned is briefly immune, which would skip the next check.
+  const tough = () => rcon('minecraft:effect give Alpha minecraft:resistance 120 2', 'minecraft:effect give Bravo minecraft:resistance 120 2',
+    'minecraft:effect give Alpha minecraft:health_boost 120 4', 'minecraft:effect give Bravo minecraft:health_boost 120 4',
+    'minecraft:effect give Alpha minecraft:instant_health 1 10', 'minecraft:effect give Bravo minecraft:instant_health 1 10');
+  tough(); await sleep(1000);
   // TNT lit by Alpha
   rcon('minecraft:setblock 4 -60 8 minecraft:tnt', 'minecraft:give Alpha minecraft:flint_and_steel');
   await hold(A, 'flint_and_steel');
@@ -379,7 +384,9 @@ async function explosions() {
     'minecraft:fill -10 -61 -20 40 -61 30 minecraft:stone');
   await sleep(1000);
   // End crystal hit by Alpha (Bravo must be alive and healed after the TNT)
-  await waitFor(() => B.health >= 19 && A.health >= 19, 6000);
+  await waitFor(() => B.health >= 19 && A.health >= 19, 8000);
+  if (A.deaths + B.deaths > 0) await sleep(4000);
+  tough(); await sleep(1000);
   rcon('minecraft:setblock 4 -61 14 minecraft:obsidian', 'minecraft:summon minecraft:end_crystal 4.5 -60 14.5 {ShowBottom:0b}');
   place('Alpha', 4, 17, 180); place('Bravo', 4, 12); await sleep(3000);
   await waitFor(() => Object.values(A.entities).some((e) => e.name === 'end_crystal'), 4000);
@@ -390,7 +397,10 @@ async function explosions() {
   rcon('combat untag Alpha', 'combat untag Bravo', 'minecraft:effect give Bravo minecraft:instant_health 1 5', 'minecraft:effect give Alpha minecraft:instant_health 1 5',
     'minecraft:fill -10 -61 -20 40 -61 30 minecraft:stone', 'minecraft:clear Alpha');
   await sleep(1000);
-  // Respawn anchor used by Alpha in the overworld
+  // Respawn anchor used by Alpha in the overworld (both alive and healed after the crystal)
+  await waitFor(() => B.health >= 19 && A.health >= 19, 8000);
+  if (A.deaths + B.deaths > 0) await sleep(4000);
+  tough(); await sleep(1000);
   rcon('minecraft:setblock 4 -60 20 minecraft:respawn_anchor[charges=1]');
   place('Alpha', 4, 23, 180); place('Bravo', 4, 18); await sleep(3000);
   b0 = B.chatLog.length;
