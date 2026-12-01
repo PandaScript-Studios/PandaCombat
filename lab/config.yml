@@ -1,0 +1,51 @@
+# Lab config: short timers so the bot scenarios run quickly. Copied over plugins/PandaCombat/config.yml by start.sh.
+storage:
+  type: sqlite
+server-name: lab
+update-checker: false
+tag:
+  duration: 8
+  disabled-worlds: []
+  tag-attacker: true
+  tag-victim: true
+  explosions: {tnt: true, end-crystal: true, respawn-anchor: true}
+display:
+  mode: both
+  bossbar-color: red
+combat-log:
+  punishment: npc
+  npc: {duration: 8, entity: auto, fallback-mob: husk}
+  exempt-kick-causes: [RESTART_COMMAND]
+  exempt-kick-reasons: [lab exempt]
+  exempt-timeout: false
+command-blocker:
+  mode: blacklist
+  commands: [me, spawn]
+item-rules:
+  ender-pearl: {mode: cooldown, seconds: 20}
+  chorus-fruit: {mode: cooldown, seconds: 15}
+  golden-apple: {mode: allow, seconds: 0}
+  enchanted-golden-apple: {mode: block, seconds: 0}
+  totem: {mode: block, seconds: 0}
+  wind-charge: {mode: allow, seconds: 0}
+  mace: {mode: allow, seconds: 0}
+  trident-riptide: {mode: allow, seconds: 0}
+  firework-rocket: {mode: allow, seconds: 0}
+  elytra: {mode: block, seconds: 0}
+  bow: {mode: allow, seconds: 0}
+  crossbow: {mode: allow, seconds: 0}
+banned-effects: [strength]
+safe-zones:
+  worldguard: true
+  wall: {enabled: true, block: red_stained_glass, radius: 6}
+newbie-protection:
+  enabled: true
+  minutes: 60
+  bossbar: true
+pvp-toggle:
+  enabled: true
+  cooldown: 3
+  forced-worlds: []
+leaderboards:
+  refresh-seconds: 30
+kill-recap: true

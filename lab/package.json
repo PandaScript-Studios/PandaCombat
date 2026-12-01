@@ -1,0 +1,8 @@
+{
+  "name": "pandacombat-lab",
+  "private": true,
+  "description": "Bots for the PandaCombat lab tests",
+  "dependencies": {
+    "mineflayer": "4.39.0"
+  }
+}
