@@ -96,6 +96,7 @@ public final class LoggerManager implements Listener {
     private final NamespacedKey key;
     private final Map<String, Active> byId = new ConcurrentHashMap<>();
     private final Map<UUID, Active> byOwner = new ConcurrentHashMap<>();
+    private final java.util.Set<String> voided = ConcurrentHashMap.newKeySet();
     private Sched.Cancellable sweeper;
 
     public LoggerManager(PandaCombatPlugin plugin) {
@@ -216,7 +217,8 @@ public final class LoggerManager implements Listener {
         }
         Class<?> type = fallbackType().getEntityClass();
         return world.getDifficulty() == org.bukkit.Difficulty.PEACEFUL && type != null
-                && org.bukkit.entity.Enemy.class.isAssignableFrom(type);
+                && org.bukkit.entity.Enemy.class.isAssignableFrom(type)
+                && !org.bukkit.entity.Shulker.class.isAssignableFrom(type); // shulkers stay in peaceful
     }
 
     private LivingEntity spawnEntity(Player player, Location at, String id) {
@@ -301,7 +303,9 @@ public final class LoggerManager implements Listener {
                 }
             } catch (SQLException ex) {
                 a.state.set(EXPIRED);
-                // The write may have gone through with only its reply lost: end the row either way.
+                // The write may have gone through with only its reply lost: end the row either way, and until that
+                // lands, joins skip this logger (nothing dropped, so nothing may be wiped).
+                voided.add(id);
                 storage().moveLoggerLater(id, ALIVE, EXPIRED);
                 storage().moveLoggerLater(id, KILLED, EXPIRED);
                 plugin.getLogger().log(Level.SEVERE, "Could not store the death of " + a.row.name()
@@ -393,12 +397,13 @@ public final class LoggerManager implements Listener {
         UUID uuid = player.getUniqueId();
         Active a = byOwner.get(uuid);
         boolean held = plugin.serverName().held();
-        List<Storage.LoggerRow> killed = List.of();
+        List<Storage.LoggerRow> killed;
         try {
             if (a != null) {
                 synchronized (a) {
-                    if (held) {
-                        killed = storage().loggers(uuid, server(), KILLED);
+                    killed = waiting(uuid);
+                    if (!held && !killed.isEmpty()) {
+                        return unavailable(player);
                     }
                     if (a.state.compareAndSet(ALIVE, RETURNED)) {
                         storage().moveLoggerLater(a.row.id(), ALIVE, RETURNED);
@@ -407,8 +412,11 @@ public final class LoggerManager implements Listener {
                         plugin.msg().send(player, "logger-returned");
                     }
                 }
-            } else if (held) {
-                killed = storage().loggers(uuid, server(), KILLED);
+            } else {
+                killed = waiting(uuid);
+                if (!held && !killed.isEmpty()) {
+                    return unavailable(player);
+                }
             }
         } catch (SQLException e) {
             plugin.getLogger().log(Level.SEVERE, "Could not check " + player.getName() + "'s combat loggers; kicking them so nothing is duplicated", e);
@@ -438,6 +446,27 @@ public final class LoggerManager implements Listener {
         plugin.msg().send(player, "logger-punished", "killer", last.killer() == null ? "-" : last.killer());
         plugin.sched().entityLater(player, 1, () -> player.setHealth(0));
         return JoinResult.PUNISHED;
+    }
+
+    /** The player's KILLED loggers on this server, minus ones this run knows dropped nothing. */
+    private List<Storage.LoggerRow> waiting(UUID uuid) throws SQLException {
+        List<Storage.LoggerRow> out = new java.util.ArrayList<>();
+        for (Storage.LoggerRow row : storage().loggers(uuid, server(), KILLED)) {
+            if (voided.contains(row.id())) {
+                storage().moveLoggerLater(row.id(), KILLED, EXPIRED);
+            } else {
+                out.add(row);
+            }
+        }
+        return out;
+    }
+
+    /** A killed logger waits, but another server holds this server-name: applying it could be wrong, so hold the player off. */
+    private JoinResult unavailable(Player player) {
+        plugin.getLogger().severe(player.getName() + " has a killed combat logger, but another server holds server-name '"
+                + server() + "'; kicking them until this server has its name back.");
+        player.kick(plugin.msg().get("login-failed"));
+        return JoinResult.FAILED;
     }
 
     // ---- loaded and stray NPC entities

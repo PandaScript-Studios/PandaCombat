@@ -137,7 +137,7 @@ public final class PandaCombatPlugin extends JavaPlugin {
         for (Player p : Bukkit.getOnlinePlayers()) {
             try {
                 connections.load(p.getUniqueId(), p.getName());
-            } catch (SQLException e) {
+            } catch (SQLException | IllegalStateException e) {
                 getLogger().log(Level.SEVERE, "Could not load " + p.getName(), e);
                 continue;
             }

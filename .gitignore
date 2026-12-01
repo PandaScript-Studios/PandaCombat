@@ -7,3 +7,4 @@ lab/run*/
 lab/.rcon
 lab/node_modules/
 lab/jars/
+lab/.mysql

@@ -43,6 +43,8 @@ public final class Database implements AutoCloseable {
         c.setMaximumPoolSize(Math.max(2, poolSize));
         c.setMinimumIdle(1);
         c.setMaxLifetime(1_500_000);
+        // Joins, quits and logger deaths wait for the database on the game thread: fail fast rather than freeze.
+        c.setConnectionTimeout(5_000);
         return new Database(Kind.MYSQL, new HikariDataSource(c));
     }
 

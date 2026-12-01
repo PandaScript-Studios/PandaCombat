@@ -262,13 +262,21 @@ public final class Storage implements AutoCloseable {
 
     /** The database's clock in milliseconds, so servers with different clocks agree on heartbeat ages. */
     public long dbNow() throws SQLException {
-        String sql = db.kind() == Database.Kind.MYSQL
-                ? "SELECT CAST(UNIX_TIMESTAMP(NOW(3)) * 1000 AS SIGNED)"
-                : "SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
-        try (Connection c = db.connection(); PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+        try (Connection c = db.connection(); PreparedStatement ps = c.prepareStatement(nowSql(db.kind())); ResultSet rs = ps.executeQuery()) {
             rs.next();
             return rs.getLong(1);
         }
+    }
+
+    /**
+     * The query for the database's clock. On MySQL and MariaDB, UNIX_TIMESTAMP() without an argument: converting
+     * NOW() back through the session time zone is an hour off during a daylight-saving fall-back. Whole seconds are
+     * enough for heartbeats.
+     */
+    static String nowSql(Database.Kind kind) {
+        return kind == Database.Kind.MYSQL
+                ? "SELECT CAST(UNIX_TIMESTAMP() AS SIGNED) * 1000"
+                : "SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
     }
 
     /**
@@ -318,6 +326,24 @@ public final class Storage implements AutoCloseable {
                 ps.setString(6, holderSession);
                 ps.setLong(7, heartbeat);
                 return ps.executeUpdate() == 1 ? Claim.CLAIMED : Claim.OTHER_SERVER;
+            }
+        }
+    }
+
+    /** Takes {@code name} whoever holds it. Only for SQLite, where the database belongs to this server folder. */
+    public void takeServer(String name, String instance, String session, long now) throws SQLException {
+        try (Connection c = db.connection()) {
+            try (PreparedStatement del = c.prepareStatement("DELETE FROM pc_server_names WHERE name = ?")) {
+                del.setString(1, name);
+                del.executeUpdate();
+            }
+            try (PreparedStatement ins = c.prepareStatement("INSERT INTO pc_server_names (name, instance, session, heartbeat)"
+                    + " VALUES (?, ?, ?, ?)")) {
+                ins.setString(1, name);
+                ins.setString(2, instance);
+                ins.setString(3, session);
+                ins.setLong(4, now);
+                ins.executeUpdate();
             }
         }
     }

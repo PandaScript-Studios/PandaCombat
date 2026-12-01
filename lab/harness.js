@@ -23,7 +23,12 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const rcon = (...cmds) => execFileSync('python3', [path.join(__dirname, 'rcon.py'), ...cmds]).toString().replace(/§./g, '').trim();
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok }); log(ok ? 'PASS' : 'FAIL', name, detail === undefined ? '' : detail); };
-const sql = (q) => execFileSync('sqlite3', [path.join(RUN, 'plugins/PandaCombat/data.db'), q]).toString().trim();
+// MYSQL=1: the server uses the lab MariaDB container (lab/.mysql), and checks query it.
+const MYSQL = process.env.MYSQL === '1';
+const mysqlConf = () => Object.fromEntries(fs.readFileSync(path.join(__dirname, '.mysql'), 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => l.split('=')));
+const sql = (q) => (MYSQL
+  ? execFileSync('docker', ['exec', 'pandacombat-mariadb', 'mariadb', '-N', '-uroot', `-p${mysqlConf().MYSQL_PASS}`, mysqlConf().MYSQL_DB, '-e', q])
+  : execFileSync('sqlite3', [path.join(RUN, 'plugins/PandaCombat/data.db'), q])).toString().trim();
 const papi = (player, ph) => rcon(`papi parse ${player} %pandacombat_${ph}%`);
 
 // ---- server control
@@ -40,9 +45,9 @@ const logErrors = [];
 let started = false;
 function collectErrors() {
   if (!started) return; // the log on disk is from an earlier harness run
-  // The takeover scenario causes this one on purpose.
+  // The takeover scenario causes these on purpose.
   logErrors.push(...serverLog().split('\n').filter((l) => /(ERROR|SEVERE)/.test(l) && /PandaCombat|pandacombat/i.test(l)
-    && !/Another server took over server-name 'lab'/.test(l)));
+    && !/Another server took over server-name 'lab'|has a killed combat logger, but another server holds/.test(l)));
 }
 async function startServer() {
   collectErrors();
@@ -725,6 +730,20 @@ async function peaceful() {
   rcon('minecraft:difficulty easy', 'combat reload', 'minecraft:kill @e[type=minecraft:item]'); await sleep(1000);
   A = await join('Alpha'); await sleep(1500);
   check('peaceful: owner has nothing left', count(A, 'diamond') === 0, items(A));
+  // Third review #7: shulkers are hostile but stay in peaceful, so they are allowed as the stand-in there.
+  fs.writeFileSync(runConfig, original.replace('entity: auto', 'entity: mob').replace('fallback-mob: husk', 'fallback-mob: shulker'));
+  rcon('combat reload', 'minecraft:difficulty peaceful'); await sleep(1000);
+  [A, B] = await loggerKit();
+  const n0 = loggerStates('Alpha').length;
+  await quit(A);
+  await sleep(2000);
+  check('peaceful: a shulker stand-in is used in peaceful', loggerStates('Alpha').length === n0 + 1 && loggerStates('Alpha').slice(-1)[0] === 'ALIVE'
+    && Object.values(B.entities).some((e) => e.name === 'shulker'), loggerStates('Alpha').join(','));
+  await waitFor(() => loggerStates('Alpha').slice(-1)[0] !== 'ALIVE', 12000);
+  fs.writeFileSync(runConfig, original);
+  rcon('minecraft:difficulty easy', 'combat reload');
+  A = await join('Alpha'); await sleep(1000);
+  check('peaceful: shulker stand-in expired, owner keeps everything', kitIntact(A), items(A));
 }
 
 /** WorldGuard region with pvp deny as a safe zone (RUN=run with WG=1). */
@@ -752,7 +771,7 @@ async function worldguard() {
   check('worldguard: doctor counts the region', chatHas(admin, /WorldGuard: 1 region\(s\) with pvp deny/), admin.chatLog.join(' | '));
 }
 
-const dbNow = () => Number(sql("SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"));
+const dbNow = () => Number(sql(MYSQL ? 'SELECT CAST(UNIX_TIMESTAMP() AS SIGNED) * 1000' : "SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"));
 
 /** server-name changes need a restart; /combat reload keeps the old one (second review #6). */
 async function rename() {
@@ -774,18 +793,36 @@ async function rename() {
 
 /** Another server takes the name over: loggers stop until it is back (second review #7). */
 async function takeover() {
+  // A killed logger is waiting for Alpha before the name is lost.
+  let [A, B] = await loggerKit();
+  rcon('minecraft:give Bravo minecraft:netherite_sword[enchantments={sharpness:5}]');
+  await hold(B, 'netherite_sword');
+  await quit(A);
+  await waitFor(() => !!npcNear(B), 3000);
+  check('takeover: Alpha\'s logger killed', await killNpc(B));
   sql(`UPDATE pc_server_names SET session='intruder', heartbeat=${dbNow() + 600000} WHERE name='lab'`);
   check('takeover: noticed within a heartbeat', await waitFor(() => /Another server took over server-name 'lab'/.test(serverLog()), 12000));
-  let [A, B] = await loggerKit();
-  const n0 = loggerStates('Alpha').length;
-  await quit(A);
+  // Third review #1: the owner of a killed logger can't slip in with full inventory while the name is elsewhere.
+  let kicked = null;
+  try { await join('Alpha'); } catch (e) { kicked = e.message; }
+  check('takeover: the owner of a killed logger is held off while another server holds the name', /kicked/.test(kicked || ''), kicked);
+  // No NPC either: someone else's logout while the name is elsewhere is punished by death.
+  const C = await join('Charlie');
+  rcon('minecraft:clear Charlie', 'minecraft:give Charlie minecraft:diamond 3');
+  place('Charlie', 0, 3); await sleep(2500);
+  rcon('combat tag Charlie 30'); await sleep(800);
+  const n0 = loggerStates('Charlie').length;
+  await quit(C);
   await sleep(2000);
   check('takeover: no NPC while the name is held elsewhere; the player is killed instead',
-    !npcNear(B) && loggerStates('Alpha').length === n0 && /another server holds server-name 'lab'. They are killed instead/.test(serverLog()));
-  rcon('minecraft:kill @e[type=minecraft:item]');
+    !npcNear(B) && loggerStates('Charlie').length === n0 && /another server holds server-name 'lab'. They are killed instead/.test(serverLog()));
   sql("UPDATE pc_server_names SET heartbeat=0 WHERE name='lab'");
   check('takeover: the name comes back once the other holder goes quiet', await waitFor(() => /is this server's again/.test(serverLog()), 12000));
-  A = await join('Alpha'); await sleep(1000);
+  A = await join('Alpha');
+  check('takeover: with the name back, the killed logger is applied', await waitFor(() => chatHas(A, /killed your stand-in/), 4000) && await waitFor(() => A.deaths > 0, 4000));
+  await sleep(1500);
+  check('takeover: owner has none of the items', count(A, 'diamond') === 0, items(A));
+  rcon('minecraft:kill @e[type=minecraft:item]');
 }
 
 /** A crash that loses instance-id: the restart waits for the old claim to go stale instead of refusing (second review #8). */
@@ -793,13 +830,21 @@ async function claimretry() {
   for (const b of Object.values(bots)) { b._client.end(); delete bots[b.username]; }
   await crashServer();
   fs.rmSync(path.join(RUN, 'plugins/PandaCombat/instance-id'), { force: true });
+  const t0 = Date.now();
   await startServer();
-  check('claimretry: the restart waited for the old claim instead of turning itself off',
-    /waiting up to \d+ seconds/.test(serverLog()) && !/turning itself off/.test(serverLog()));
+  if (MYSQL) {
+    check('claimretry: the restart waited for the old claim instead of turning itself off',
+      /waiting up to \d+ seconds/.test(serverLog()) && !/turning itself off/.test(serverLog()));
+  } else {
+    // Third review #7: an SQLite file belongs to this folder, so the restart takes its name back at once.
+    check('claimretry: on SQLite the restart takes its name back without waiting',
+      !/waiting up to/.test(serverLog()) && !/turning itself off/.test(serverLog()), `${Math.round((Date.now() - t0) / 1000)}s`);
+  }
 }
 
 /** A copy of the server folder on the same database must not run as the same server (second review #2). */
 async function clone() {
+  if (!MYSQL) { log('clone: needs MYSQL=1 (a copied folder on SQLite has its own database file)'); return; }
   const CL = path.join(__dirname, RUN_NAME + '-clone');
   fs.rmSync(CL, { recursive: true, force: true });
   fs.mkdirSync(path.join(CL, 'plugins'), { recursive: true });
@@ -809,8 +854,8 @@ async function clone() {
   fs.writeFileSync(path.join(CL, 'server.properties'), fs.readFileSync(path.join(RUN, 'server.properties'), 'utf8')
     .replace('server-port=25571', 'server-port=25581').replace('rcon.port=25671', 'rcon.port=25681'));
   fs.copyFileSync(path.join(RUN, 'plugins/PandaCombat.jar'), path.join(CL, 'plugins/PandaCombat.jar'));
-  // Same plugin folder: same database, same server-name, same instance-id.
-  fs.symlinkSync(path.join(RUN, 'plugins/PandaCombat'), path.join(CL, 'plugins/PandaCombat'));
+  // A copy of the plugin folder: same database settings, server-name and instance-id.
+  fs.cpSync(path.join(RUN, 'plugins/PandaCombat'), path.join(CL, 'plugins/PandaCombat'), { recursive: true });
   const java = path.join(execFileSync('brew', ['--prefix', 'openjdk@25']).toString().trim(), 'bin/java');
   const out = fs.openSync(path.join(CL, 'latest-run.log'), 'w');
   const child = require('child_process').spawn(java, ['-Xms512M', '-Xmx1G', '-jar', 'pandacombat-server.jar', '--nogui'], { cwd: CL, stdio: ['ignore', out, out], detached: true });
@@ -826,7 +871,7 @@ async function clone() {
 const steps = { setup, tag, blocker, items: items_, effects, protection, toggle, stats, display, zone, explosions,
   npckill, npcexpire, npcreturn, kick, restart, crash1, crash2, boot, joinrace, tagabort, portal, npctotem, duplogin, peaceful, worldguard, rename, takeover, claimretry, clone };
 const ALL = ['setup', 'tag', 'blocker', 'items', 'effects', 'protection', 'toggle', 'stats', 'display', 'zone', 'explosions',
-  'npckill', 'npcexpire', 'npcreturn', 'kick', 'joinrace', 'tagabort', 'npctotem', 'duplogin', 'peaceful', 'portal', 'rename', 'takeover', 'restart', 'crash1', 'crash2', 'claimretry', 'clone'];
+  'npckill', 'npcexpire', 'npcreturn', 'kick', 'joinrace', 'tagabort', 'npctotem', 'duplogin', 'peaceful', 'portal', 'rename', 'takeover', 'restart', 'crash1', 'crash2', 'claimretry'];
 
 (async () => {
   const which = process.argv[2] || 'all';
@@ -837,6 +882,7 @@ const ALL = ['setup', 'tag', 'blocker', 'items', 'effects', 'protection', 'toggl
       fs.rmSync(path.join(RUN, d), { recursive: true, force: true });
     }
   }
+  if (MYSQL) sql('DROP TABLE IF EXISTS pc_players, pc_tags, pc_loggers, pc_server_names');
   await startServer();
   for (const s of list) {
     log('=== ' + s);

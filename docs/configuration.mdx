@@ -22,8 +22,8 @@ Each server claims its `server-name` in the database while it runs and refreshes
 
 - A name held by another running server stops PandaCombat at startup with a message saying so.
 - A copy of a server folder (with the same `plugins/PandaCombat/instance-id`) counts as another server: delete `instance-id` in the copy and give it its own name.
-- After a crash, the restart waits up to 25 seconds for the old claim to lapse.
-- If another server takes the name over while this one runs, combat loggers stop here (players who log out in combat are killed instead) until the name is free again.
+- With MySQL, a restart right after a crash waits up to 25 seconds for the old claim to lapse. With SQLite the database belongs to this server folder, so the restart takes the name back at once.
+- If another server takes the name over while this one runs, combat loggers stop here until the name is free again: players who log out in combat are killed instead, and a player with a killed logger waiting is kicked with a "try again" message rather than let in with their items.
 
 ## Tagging
 

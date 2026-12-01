@@ -57,11 +57,19 @@ public final class ConnectionListener implements Listener {
      * player is in the world, so a login that is refused or abandoned before joining doesn't lose it.
      */
     public void load(UUID uuid, String name) throws SQLException {
-        // A quick rejoin must see the writes from the last quit.
+        // A quick rejoin must see the writes from the last quit (stats, applied loggers).
         plugin.storage().flush();
         Storage.PlayerRow row = plugin.storage().loadPlayer(uuid, name);
-        Storage.SavedTag tag = plugin.storage().readTag(uuid, System.currentTimeMillis());
-        plugin.profiles().loaded(uuid, new Profiles.Joining(new Profile(row), tag, System.currentTimeMillis()));
+        long now = System.currentTimeMillis();
+        // In place before the tag is read: a session of this player that quits from here on hands its tag over.
+        plugin.profiles().loaded(uuid, new Profiles.Joining(new Profile(row), null, now, now));
+        // One that quit before has its tag write queued; wait for it.
+        plugin.storage().flush();
+        now = System.currentTimeMillis();
+        Storage.SavedTag tag = plugin.storage().readTag(uuid, now);
+        if (tag != null) {
+            plugin.profiles().fillTag(uuid, tag, now);
+        }
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -129,7 +137,7 @@ public final class ConnectionListener implements Listener {
                 if (remaining > 0) {
                     Storage.SavedTag saved = new Storage.SavedTag(remaining, left.opponent(), left.opponentName());
                     plugin.storage().saveTag(uuid, saved);
-                    plugin.profiles().leftWhileJoining(uuid, saved);
+                    plugin.profiles().leftWhileJoining(uuid, saved, System.currentTimeMillis());
                 }
             }
         }

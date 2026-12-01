@@ -1,5 +1,6 @@
 package dev.pandascript.pandacombat.logger;
 
+import dev.pandascript.pandacombat.storage.Database;
 import dev.pandascript.pandacombat.storage.Storage;
 import dev.pandascript.pandacombat.util.Sched;
 
@@ -27,6 +28,7 @@ public final class ServerName {
     private final Storage storage;
     private final Logger log;
     private volatile boolean held;
+    private boolean stopped;
     private Sched.Cancellable timer;
 
     public ServerName(String name, String instance, Storage storage, Logger log) {
@@ -50,6 +52,12 @@ public final class ServerName {
      * waited out. Returns null once claimed, or why it can't be.
      */
     public String claim() throws SQLException, InterruptedException {
+        if (storage.kind() == Database.Kind.SQLITE) {
+            // An SQLite file belongs to one server folder; an earlier session's claim can only be this server's own.
+            storage.takeServer(name, instance, session, storage.dbNow());
+            held = true;
+            return null;
+        }
         long deadline = System.currentTimeMillis() + WAIT_MS;
         boolean told = false;
         while (true) {
@@ -78,7 +86,10 @@ public final class ServerName {
         timer = sched.asyncTimer(HEARTBEAT_SECONDS, HEARTBEAT_SECONDS, TimeUnit.SECONDS, this::tick);
     }
 
-    private void tick() {
+    private synchronized void tick() {
+        if (stopped) {
+            return;
+        }
         try {
             if (held && !storage.heartbeat(name, instance, session, storage.dbNow())) {
                 held = false;
@@ -94,7 +105,9 @@ public final class ServerName {
         }
     }
 
-    public void stop() {
+    /** Stops the heartbeat and gives the name up; waits for a heartbeat in progress so it can't re-claim afterwards. */
+    public synchronized void stop() {
+        stopped = true;
         if (timer != null) {
             timer.cancel();
         }

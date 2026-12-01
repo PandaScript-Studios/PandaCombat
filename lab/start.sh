@@ -22,6 +22,11 @@ echo "eula=true" > "$DIR/eula.txt"
 [ -f "$DIR/server.properties" ] || sed "s/@RCON_PASS@/$PASS/" "$LAB/server.properties" > "$DIR/server.properties"
 cp "$LAB"/../target/PandaCombat-*.jar "$DIR/plugins/PandaCombat.jar"
 cp "$LAB/config.yml" "$DIR/plugins/PandaCombat/config.yml"
+# MYSQL=1 points the server at the lab MariaDB container (credentials in lab/.mysql).
+if [ "${MYSQL:-0}" = 1 ]; then
+  . "$LAB/.mysql"
+  perl -0pi -e "s/  type: sqlite\n/  type: mysql\n  mysql: {host: $MYSQL_HOST, port: $MYSQL_PORT, database: $MYSQL_DB, username: $MYSQL_USER, password: '$MYSQL_PASS', pool-size: 4, parameters: ''}\n/" "$DIR/plugins/PandaCombat/config.yml"
+fi
 if [ "$RUN" = run ]; then cp "$LAB/jars/PlaceholderAPI.jar" "$DIR/plugins/PlaceholderAPI.jar"; fi
 # LabDelay (lab/labdelay/build.sh) holds chosen logins between prelogin and join.
 cp "$LAB/jars/LabDelay.jar" "$DIR/plugins/LabDelay.jar"

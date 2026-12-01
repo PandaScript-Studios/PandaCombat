@@ -22,13 +22,18 @@ class StorageTest {
 
     @TempDir
     File dir;
-    private Storage storage;
+    protected Storage storage;
     private final UUID alice = UUID.randomUUID();
     private final UUID bob = UUID.randomUUID();
 
+    /** The database under test; {@link MysqlStorageTest} runs the same tests on MySQL/MariaDB. */
+    protected Database database() throws Exception {
+        return Database.sqlite(new File(dir, "data.db"));
+    }
+
     @BeforeEach
     void open() throws Exception {
-        Database db = Database.sqlite(new File(dir, "data.db"));
+        Database db = database();
         db.migrate();
         db.migrate(); // a second start must not fail on existing tables and indexes
         storage = new Storage(db, Logger.getLogger("test"));
@@ -138,6 +143,15 @@ class StorageTest {
         assertFalse(storage.heartbeat("survival", "install-a", "run-1", now + 31_000), "the old run learns it lost the name");
         storage.releaseServer("survival", "install-a", "run-2");
         assertEquals(Storage.Claim.CLAIMED, storage.claimServer("survival", "install-b", "run-9", now + 31_001, 20_000));
+    }
+
+    @Test
+    void takingANameReplacesAnyHolder() throws Exception {
+        long now = 1_000_000;
+        assertEquals(Storage.Claim.CLAIMED, storage.claimServer("lab", "install-a", "run-1", now, 20_000));
+        storage.takeServer("lab", "install-a", "run-2", now + 1_000);
+        assertFalse(storage.heartbeat("lab", "install-a", "run-1", now + 2_000));
+        assertTrue(storage.heartbeat("lab", "install-a", "run-2", now + 2_000));
     }
 
     @Test
