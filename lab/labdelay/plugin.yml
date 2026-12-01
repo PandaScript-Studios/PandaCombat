@@ -1,0 +1,6 @@
+name: LabDelay
+version: '1'
+main: dev.pandascript.labdelay.LabDelay
+api-version: '1.20'
+folia-supported: true
+description: Lab only. Holds chosen logins between prelogin and join.

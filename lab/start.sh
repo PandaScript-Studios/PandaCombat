@@ -23,6 +23,11 @@ echo "eula=true" > "$DIR/eula.txt"
 cp "$LAB"/../target/PandaCombat-*.jar "$DIR/plugins/PandaCombat.jar"
 cp "$LAB/config.yml" "$DIR/plugins/PandaCombat/config.yml"
 if [ "$RUN" = run ]; then cp "$LAB/jars/PlaceholderAPI.jar" "$DIR/plugins/PlaceholderAPI.jar"; fi
+# LabDelay (lab/labdelay/build.sh) holds chosen logins between prelogin and join.
+cp "$LAB/jars/LabDelay.jar" "$DIR/plugins/LabDelay.jar"
+rm -f "$DIR/labdelay.txt"
+# WG=1 adds WorldGuard and WorldEdit (Paper only) for the worldguard step.
+if [ "${WG:-0}" = 1 ]; then cp "$LAB/jars/WorldGuard.jar" "$LAB/jars/WorldEdit.jar" "$DIR/plugins/"; else rm -f "$DIR/plugins/WorldGuard.jar" "$DIR/plugins/WorldEdit.jar"; fi
 cd "$DIR"
 rm -f latest-run.log
 nohup "$(brew --prefix openjdk@25)/bin/java" -Xms1G -Xmx2G -jar pandacombat-server.jar --nogui > latest-run.log 2>&1 &

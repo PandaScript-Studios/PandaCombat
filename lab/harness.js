@@ -37,11 +37,14 @@ function pid() {
 function alive(p) { try { process.kill(p, 0); return true; } catch (e) { return false; } }
 const logErrors = [];
 /** Keeps PandaCombat errors from a server run before its log is replaced. */
+let started = false;
 function collectErrors() {
+  if (!started) return; // the log on disk is from an earlier harness run
   logErrors.push(...serverLog().split('\n').filter((l) => /(ERROR|SEVERE)/.test(l) && /PandaCombat|pandacombat/i.test(l)));
 }
 async function startServer() {
   collectErrors();
+  started = true;
   execFileSync(path.join(__dirname, 'start.sh'), { env: { ...process.env, RUN: RUN_NAME } });
   const ok = await waitFor(() => /PandaCombat \S+ ready on/.test(serverLog()) && /Done \(/.test(serverLog()), 240000, 1000);
   if (!ok) throw new Error('server did not start; see ' + path.join(RUN, 'latest-run.log'));
@@ -62,9 +65,10 @@ async function crashServer() {
 // ---- bots
 
 const bots = {};
-function join(name) {
+function join(name, onBot) {
   return new Promise((resolve, reject) => {
     const bot = mineflayer.createBot({ host: HOST, port: PORT, username: name, version: VERSION, auth: 'offline', hideErrors: true });
+    if (onBot) onBot(bot);
     bot.chatLog = [];
     bot.barLog = [];
     bot.deaths = 0;
@@ -72,6 +76,8 @@ function join(name) {
     bot.on('actionBar', (m) => bot.barLog.push(m.toString()));
     bot._client.on('action_bar', (d) => bot.barLog.push(JSON.stringify(d)));
     bot.on('death', () => { bot.deaths++; });
+    bot.totemPops = 0;
+    bot._client.on('entity_status', (d) => { if (d.entityStatus === 35) bot.totemPops++; });
     const t = setTimeout(() => reject(new Error(name + ' join timeout')), 40000);
     bot.once('spawn', () => { clearTimeout(t); bots[name] = bot; setTimeout(() => resolve(bot), 1500); });
     bot.once('kicked', (r) => { clearTimeout(t); reject(new Error(name + ' kicked: ' + JSON.stringify(r))); });
@@ -565,10 +571,165 @@ async function boot() {
   check('boot: no PandaCombat errors in the log', errors.length === 0, errors.slice(0, 3).join(' / '));
 }
 
+/** Holds a player's next login in prelogin for some seconds (lab/labdelay). */
+const holdLogin = (name, seconds) => fs.writeFileSync(path.join(RUN, 'labdelay.txt'), `${name} ${seconds}\n`);
+const releaseLogins = () => fs.rmSync(path.join(RUN, 'labdelay.txt'), { force: true });
+const runConfig = path.join(RUN, 'plugins/PandaCombat/config.yml');
+
+/** Review #1: the NPC is killed while its owner is between prelogin and join. The items must exist once. */
+async function joinrace() {
+  let [A, B] = await loggerKit();
+  await hold(B, 'stone_sword');
+  rcon('minecraft:give Bravo minecraft:netherite_sword[enchantments={sharpness:5}]');
+  await hold(B, 'netherite_sword');
+  await quit(A);
+  check('joinrace: NPC stands in', await waitFor(() => !!npcNear(B), 3000));
+  holdLogin('Alpha', 6);
+  const joining = join('Alpha');
+  await sleep(1500); // Alpha's prelogin has run and is being held
+  check('joinrace: NPC killed while the owner is still logging in', await killNpc(B));
+  A = await joining;
+  releaseLogins();
+  check('joinrace: owner punished on join', await waitFor(() => chatHas(A, /killed your stand-in/), 4000) && await waitFor(() => A.deaths > 0, 4000), A.chatLog.join(' | '));
+  await sleep(1500);
+  const where = new Vec3(0, -60, 8);
+  for (const e of groundItems(B, where, 16)) { rcon(`minecraft:tp Bravo ${e.position.x} -60 ${e.position.z}`); await sleep(1200); }
+  await sleep(800);
+  check('joinrace: exactly 10 diamonds exist (Bravo 10, owner 0)', count(B, 'diamond') === 10 && count(A, 'diamond') === 0,
+    `Bravo ${count(B, 'diamond')}, Alpha ${count(A, 'diamond')}`);
+  check('joinrace: marked APPLIED', loggerStates('Alpha').slice(-1)[0] === 'APPLIED', loggerStates('Alpha').join(','));
+}
+
+/** Review #2: a login abandoned before joining must not use up the saved tag. */
+async function tagabort() {
+  let [A, B] = await ready('Alpha', 'Bravo');
+  rcon('combat tag Alpha 60'); await sleep(800);
+  await quit(A);
+  holdLogin('Alpha', 5);
+  let first = null;
+  join('Alpha', (b) => { first = b; }).catch(() => {});
+  await sleep(1500);
+  first._client.end();
+  await sleep(5000);
+  releaseLogins();
+  A = await join('Alpha');
+  check('tagabort: tag still restored after an abandoned login', await waitFor(() => chatHas(A, /still in combat for \d+s/), 3000), A.chatLog.join(' | '));
+  rcon('combat untag Alpha');
+}
+
+/** Review #3: a nether portal whose exit is in a safe zone is refused while tagged. */
+async function portal() {
+  const [A] = await ready('Alpha');
+  fs.writeFileSync(path.join(RUN, 'plugins/PandaCombat/zones.yml'), fs.readFileSync(path.join(RUN, 'plugins/PandaCombat/zones.yml'), 'utf8')
+    + '  netherzone:\n    world: world_nether\n    min: [-128, 0, -128]\n    max: [128, 255, 128]\n');
+  rcon('combat reload'); await sleep(1000);
+  rcon('minecraft:fill -9 -61 -16 -6 -57 -16 minecraft:obsidian', 'minecraft:fill -8 -60 -16 -7 -58 -16 minecraft:nether_portal[axis=x]');
+  const inNether = () => /nether/.test(String(A.game.dimension));
+  place('Alpha', -9, -12); await sleep(1500);
+  rcon('combat tag Alpha 60'); await sleep(800);
+  const a0 = A.chatLog.length;
+  let worldChanges = 0;
+  const onRespawn = () => { worldChanges++; };
+  A.on('respawn', onRespawn);
+  rcon('minecraft:tp Alpha -7 -60 -16'); await sleep(7000);
+  A.removeListener('respawn', onRespawn);
+  check('portal: tagged player can\'t take a portal into a safe zone (never left the overworld)', !inNether() && worldChanges === 0, `${A.game.dimension}, world changes ${worldChanges}`);
+  check('portal: told why', chatHas(A, /can't enter a safe zone/, a0), A.chatLog.slice(a0).join(' | '));
+  rcon('combat untag Alpha', 'minecraft:tp Alpha -9 -60 -12'); await sleep(1500);
+  rcon('minecraft:tp Alpha -7 -60 -16');
+  check('portal: the same portal works when not tagged', await waitFor(inNether, 10000), A.game.dimension);
+  await sleep(2000);
+  rcon('minecraft:kill Alpha'); // back to the overworld spawn without /execute (Folia lacks some commands)
+  await waitFor(() => !inNether(), 10000); await sleep(1500);
+  place('Alpha', 0, -3); await sleep(1500);
+  rcon('combat tag Alpha 60'); await sleep(1500);
+  const r = rcon('minecraft:execute in minecraft:the_nether run tp Alpha 0 70 0');
+  if (/Unknown or incomplete/.test(r)) {
+    log('portal: this server has no /execute, so the cross-world push-back is not checked here');
+  } else {
+    check('portal: tagged player put into a safe zone in another world is moved back out', await waitFor(() => !inNether(), 6000), A.game.dimension);
+  }
+  rcon('combat untag Alpha'); await sleep(500);
+  if (inNether()) { rcon('minecraft:kill Alpha'); await waitFor(() => !inNether(), 10000); }
+  rcon('minecraft:fill -9 -61 -16 -6 -57 -16 minecraft:air');
+  await sleep(1500);
+}
+
+/** Review #4: the NPC must not use a totem copy to survive. */
+async function npctotem() {
+  let [A, B] = await loggerKit(['minecraft:give Alpha minecraft:totem_of_undying']);
+  await hold(A, 'totem_of_undying', 'off-hand');
+  rcon('minecraft:give Bravo minecraft:netherite_sword[enchantments={sharpness:5}]');
+  await hold(B, 'netherite_sword');
+  await quit(A);
+  await waitFor(() => !!npcNear(B), 3000);
+  const pops = B.totemPops;
+  check('npctotem: NPC killed', await killNpc(B));
+  check('npctotem: no totem used by the NPC', B.totemPops === pops, `pops ${B.totemPops - pops}`);
+  check('npctotem: stored as KILLED', loggerStates('Alpha').slice(-1)[0] === 'KILLED');
+  A = await join('Alpha'); await waitFor(() => A.deaths > 0, 4000); await sleep(1500);
+  check('npctotem: owner has no totem afterwards', count(A, 'totem_of_undying') === 0, items(A));
+}
+
+/** Review #7: "logged in from another location" must not kick the new session. */
+async function duplogin() {
+  const first = await join('Delta');
+  let kicked = null;
+  const second = await join('Delta');
+  second.on('kicked', (r) => { kicked = r; });
+  await sleep(3000);
+  check('duplogin: the new session stays online', !second._client.ended && !kicked, JSON.stringify(kicked));
+  check('duplogin: the old session was replaced', first._client.ended);
+  bots.Delta = second;
+  await quit(second);
+}
+
+/** Review #8: if the NPC can't exist (mob fallback in a peaceful world), the logout is punished with a kill. */
+async function peaceful() {
+  const original = fs.readFileSync(runConfig, 'utf8');
+  fs.writeFileSync(runConfig, original.replace('entity: auto', 'entity: mob'));
+  rcon('combat reload', 'minecraft:difficulty peaceful'); await sleep(1000);
+  let [A, B] = await loggerKit();
+  await quit(A);
+  await sleep(2000);
+  check('peaceful: no NPC', !npcNear(B));
+  check('peaceful: the logout is punished by death (drops on the ground)', groundItems(B, new Vec3(0, -60, 8)).length > 0 || count(B, 'diamond') > 0);
+  check('peaceful: warned in the console', /can't stay in the peaceful world world; Alpha is killed instead/.test(serverLog()));
+  fs.writeFileSync(runConfig, original);
+  rcon('minecraft:difficulty easy', 'combat reload', 'minecraft:kill @e[type=minecraft:item]'); await sleep(1000);
+  A = await join('Alpha'); await sleep(1500);
+  check('peaceful: owner has nothing left', count(A, 'diamond') === 0, items(A));
+}
+
+/** WorldGuard region with pvp deny as a safe zone (RUN=run with WG=1). */
+async function worldguard() {
+  const admin = bots.Admin || await join('Admin');
+  rcon('minecraft:op Admin', 'minecraft:gamemode creative Admin');
+  const say = async (c) => { admin.chat(c); await sleep(800); };
+  rcon('minecraft:tp Admin -20 -60 -20'); await sleep(1000); await say('//pos1');
+  rcon('minecraft:setblock -10 -56 -10 minecraft:stone', 'minecraft:tp Admin -9.5 -55 -9.5'); await sleep(1000); await say('//pos2');
+  rcon('minecraft:setblock -10 -56 -10 minecraft:air');
+  await say('/rg define wgzone'); await say('/rg flag wgzone pvp deny');
+  log('worldguard setup:', admin.chatLog.slice(-4).join(' | '));
+  const [A, B] = await ready('Alpha', 'Bravo');
+  place('Alpha', -24, -15, -90); place('Bravo', -28, -15); await sleep(3000);
+  rcon('combat tag Alpha 30'); await sleep(1500);
+  const wall = () => { const b = A.blockAt(new Vec3(-20, -59, -15)); return b && b.name; };
+  check('worldguard: wall at the region edge', await waitFor(() => wall() === 'red_stained_glass', 3000), wall());
+  A.setControlState('forward', true); await sleep(3000); A.setControlState('forward', false); await sleep(500);
+  check('worldguard: tagged player can\'t walk into the region', A.entity.position.x < -20, A.entity.position);
+  rcon('minecraft:tp Alpha -15 -60 -15'); await sleep(2000);
+  check('worldguard: pushed back out when moved inside', A.entity.position.x < -20, A.entity.position);
+  rcon('combat untag Alpha'); await sleep(1500);
+  check('worldguard: wall gone after the tag', wall() === 'air', wall());
+  admin.chatLog = []; await say('/combat doctor'); await sleep(1500);
+  check('worldguard: doctor counts the region', chatHas(admin, /WorldGuard: 1 region\(s\) with pvp deny/), admin.chatLog.join(' | '));
+}
+
 const steps = { setup, tag, blocker, items: items_, effects, protection, toggle, stats, display, zone, explosions,
-  npckill, npcexpire, npcreturn, kick, restart, crash1, crash2, boot };
+  npckill, npcexpire, npcreturn, kick, restart, crash1, crash2, boot, joinrace, tagabort, portal, npctotem, duplogin, peaceful, worldguard };
 const ALL = ['setup', 'tag', 'blocker', 'items', 'effects', 'protection', 'toggle', 'stats', 'display', 'zone', 'explosions',
-  'npckill', 'npcexpire', 'npcreturn', 'kick', 'restart', 'crash1', 'crash2'];
+  'npckill', 'npcexpire', 'npcreturn', 'kick', 'joinrace', 'tagabort', 'npctotem', 'duplogin', 'peaceful', 'portal', 'restart', 'crash1', 'crash2'];
 
 (async () => {
   const which = process.argv[2] || 'all';
