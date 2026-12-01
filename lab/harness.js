@@ -423,7 +423,8 @@ async function npckill() {
   check('npckill: killer told', chatHas(B, /killed Alpha's combat logger/, b0));
   const where = new Vec3(0, -60, 8);
   const dropped = groundItems(B, where).length;
-  check('npckill: the inventory dropped', dropped >= 3 || count(B, 'diamond') > 0, `ground items ${dropped}, Bravo ${items(B)}`);
+  const picked = ['diamond', 'golden_apple', 'iron_chestplate', 'stone_sword'].filter((n) => count(B, n) > 0).length;
+  check('npckill: the inventory dropped (on the ground or already picked up by Bravo)', dropped + picked >= 4, `ground stacks ${dropped}, Bravo ${items(B)}`);
   A = await join('Alpha');
   check('npckill: owner told on return', await waitFor(() => chatHas(A, /killed your stand-in/), 4000), A.chatLog.join(' | '));
   check('npckill: owner dies on return', await waitFor(() => A.deaths > 0, 4000));
@@ -436,8 +437,9 @@ async function npckill() {
   // Folia's /clear always reports one match, so the server-side count is only used on Paper.
   const found = RUN_NAME === 'run-folia' ? String(count(B, 'diamond'))
     : (rcon('minecraft:clear Bravo minecraft:diamond 0').match(/(\d+)/) || [])[1] || '0';
-  check('npckill: exactly 10 diamonds exist afterwards (all picked up by Bravo)', found === '10' && count(B, 'diamond') === 10
-    && groundItems(B, where, 12).length === 0, `Bravo has ${found} (bot sees ${count(B, 'diamond')}); ground stacks ${groundItems(B, where, 12).length}`);
+  const groundDiamonds = groundItems(B, where, 16).filter((e) => { const it = e.getDroppedItem && e.getDroppedItem(); return it && it.name === 'diamond'; }).length;
+  check('npckill: exactly 10 diamonds exist afterwards (all picked up by Bravo)', found === '10' && count(B, 'diamond') === 10 && groundDiamonds === 0,
+    `Bravo has ${found} (bot sees ${count(B, 'diamond')}); diamond stacks on the ground ${groundDiamonds}`);
   rcon('minecraft:kill @e[type=minecraft:item]');
 }
 
@@ -483,15 +485,28 @@ async function kick() {
   rcon('combat untag Alpha');
 }
 
+/** Graceful restart with a tagged player online and another one's NPC standing. */
 async function restart() {
   const [A] = await ready('Alpha');
+  const C = await join('Charlie');
+  rcon('minecraft:clear Charlie', 'minecraft:give Charlie minecraft:diamond 5');
+  place('Charlie', 3, 3); place('Alpha', 0, 0); await sleep(2500);
+  rcon('combat tag Charlie 60'); await sleep(800);
+  await quit(C);
+  check('restart: Charlie\'s NPC stands before the stop', await waitFor(() => !!npcNear(A), 3000) && loggerStates('Charlie').slice(-1)[0] === 'ALIVE');
   rcon('combat tag Alpha 120'); await sleep(1000);
-  await quit(A);
   for (const b of Object.values(bots)) await quit(b);
   await stopServer();
+  check('restart: the NPC ends as EXPIRED when the server stops', loggerStates('Charlie').slice(-1)[0] === 'EXPIRED', loggerStates('Charlie').join(','));
   await startServer();
   const A2 = await join('Alpha');
   check('restart: tag survives a restart', await waitFor(() => chatHas(A2, /still in combat for \d+s/), 3000), A2.chatLog.join(' | '));
+  place('Alpha', 0, 0); await sleep(4000);
+  check('restart: no NPC left standing after the restart', !npcNear(A2), Object.values(A2.entities).map((e) => e.name).filter((n) => n !== 'slime').join(','));
+  if (/Removed a combat-logger NPC left from an earlier run/.test(serverLog())) log('restart: a saved NPC was removed when its chunk loaded');
+  const C2 = await join('Charlie'); await sleep(1500);
+  check('restart: Charlie keeps the 5 diamonds and lives', count(C2, 'diamond') === 5 && C2.deaths === 0, items(C2));
+  await quit(C2);
   rcon('combat untag Alpha');
 }
 
@@ -505,11 +520,14 @@ async function crash1() {
   for (const b of Object.values(bots)) { b._client.end(); delete bots[b.username]; }
   await crashServer();
   check('crash1: logger still ALIVE on disk after kill -9', loggerStates('Alpha').slice(-1)[0] === 'ALIVE');
+  const onDisk = Number(execFileSync('python3', [path.join(__dirname, 'npcs_on_disk.py'), path.join(RUN, 'world')]).toString().trim());
+  log('crash1: logger NPCs saved in the world files:', onDisk);
   await startServer();
   check('crash1: startup ends it as EXPIRED', loggerStates('Alpha').slice(-1)[0] === 'EXPIRED', loggerStates('Alpha').join(','));
   B = await join('Bravo'); place('Bravo', 0, 5); await sleep(4000);
   check('crash1: the stray NPC is removed', !npcNear(B), Object.values(B.entities).map((e) => e.name).join(','));
-  check('crash1: the server log says a leftover NPC was removed', /Removed a combat-logger NPC left from an earlier run/.test(serverLog()));
+  if (onDisk > 0) check('crash1: the NPC saved on disk was removed when its chunk loaded', /Removed a combat-logger NPC left from an earlier run/.test(serverLog()));
+  else log('crash1: the server did not save the NPC before the kill, so there was no leftover entity to remove');
   check('crash1: nothing dropped', groundItems(B, new Vec3(0, -60, 8)).length === 0);
   A = await join('Alpha'); await sleep(1500);
   check('crash1: owner keeps everything and lives', kitIntact(A) && A.deaths === 0, items(A));
@@ -535,15 +553,14 @@ async function crash2() {
   check('crash2: marked APPLIED', loggerStates('Alpha').slice(-1)[0] === 'APPLIED');
 }
 
-/** Start, doctor, stop: for the oldest and newest supported versions. */
+/** Start, doctor, stop: for the oldest and newest supported versions. Uses RCON only (no bot can join 26.x). */
 async function boot() {
-  const admin = await join('Admin');
-  rcon('minecraft:op Admin'); await sleep(500);
-  admin.chatLog = [];
-  admin.chat('/combat doctor'); await sleep(2500);
-  log('doctor:', admin.chatLog.join(' | '));
-  check('boot: doctor finds no problems', chatHas(admin, /No problems found/), admin.chatLog.join(' | '));
-  check('boot: NPC type for this version', chatHas(admin, MANNEQUIN ? /mannequins standing/ : /husks standing/));
+  rcon('combat doctor');
+  await waitFor(() => /No problems found|problem\(s\) found/.test(serverLog()), 10000);
+  const doctor = serverLog().split('\n').filter((l) => /Doctor:|✖|•|No problems found|problem\(s\) found/.test(l));
+  log('doctor:', doctor.map((l) => l.replace(/^\[[^\]]*\]:? ?/, '')).join(' | '));
+  check('boot: doctor finds no problems', doctor.some((l) => /No problems found/.test(l)));
+  check('boot: NPC type for this version', doctor.some((l) => (MANNEQUIN ? /mannequins standing/ : /husks standing/).test(l)));
   const errors = serverLog().split('\n').filter((l) => /(ERROR|SEVERE|Exception)/.test(l) && /PandaCombat|pandacombat/i.test(l));
   check('boot: no PandaCombat errors in the log', errors.length === 0, errors.slice(0, 3).join(' / '));
 }
