@@ -1,0 +1,70 @@
+---
+title: API and events
+description: Use PandaCombat from another plugin.
+---
+
+## Setup
+
+Build PandaCombat from [its repository](https://github.com/PandaScript-Studios/PandaCombat) and add it as a `provided` (Maven) or `compileOnly` (Gradle) dependency, `dev.pandascript:PandaCombat:1.0.0`. In your `plugin.yml`:
+
+```yaml
+softdepend: [PandaCombat]
+```
+
+## The API class
+
+```java
+PandaCombatApi combat = Bukkit.getServicesManager().load(PandaCombatApi.class);
+```
+
+| Method | Returns |
+|---|---|
+| `isTagged(UUID)` | Whether the player is in combat |
+| `secondsLeft(UUID)` | Seconds left on the tag, 0 if none |
+| `opponent(UUID)` | UUID of the last player fought during this tag, or null |
+| `tag(Player, Player opponent, int seconds)` | Tags or refreshes; false if cancelled |
+| `untag(Player)` | Ends the tag; false if not tagged |
+| `isProtected(UUID)` | Whether the online player has newbie protection |
+| `hasPvpOn(UUID)` | The online player's `/pvp` switch |
+| `isSafeZone(Location)` | Whether the spot is in a built-in or WorldGuard safe zone |
+| `stats(UUID)` | `CompletableFuture<CombatStats>` with kills, deaths, streak, best streak and K/D |
+
+## Thread rules
+
+These matter on Folia, where each region has its own thread.
+
+- Lookups by UUID are safe from any thread.
+- Methods that take a `Player` must run on that player's thread. On Paper that is the main thread; on Folia use `player.getScheduler()`.
+- `isSafeZone` must run on the thread that owns the location.
+- Events fire on the thread that owns the player, or the NPC for `CombatLoggerKilledEvent`.
+
+## Events
+
+All are in `dev.pandascript.pandacombat.api`.
+
+| Event | Cancellable | Fired when |
+|---|---|---|
+| `PlayerCombatTagEvent` | yes | A player is tagged or their tag refreshed. `getCause()`: `ATTACKER`, `VICTIM`, `RESTORED`, `COMMAND`, `API`. `isRefresh()`, `getOpponent()`, `setDurationSeconds(int)`. |
+| `PlayerCombatUntagEvent` | no | A tag ended. `getReason()`: `EXPIRED`, `DEATH`, `ADMIN`, `API`. Not fired on logout (the tag is saved). |
+| `CombatLoggerSpawnEvent` | yes | A tagged player is logging out and a stand-in is about to spawn. Cancel it and nothing spawns and the player isn't punished. `setDurationSeconds(int)`. |
+| `CombatLoggerKilledEvent` | no | A stand-in died, after the death is stored. `getOwner()`, `getOwnerName()`, `getKiller()` (may be null), `getNpc()`, `getDrops()` (the live drop list). |
+| `PvpToggleEvent` | yes | A player turns their PvP on or off with `/pvp`. `isEnabled()` is the new setting. |
+
+## Example
+
+```java
+@EventHandler
+public void onTag(PlayerCombatTagEvent event) {
+    // Longer tags in the arena world.
+    if (event.getPlayer().getWorld().getName().equals("arena")) {
+        event.setDurationSeconds(30);
+    }
+}
+
+@EventHandler
+public void onLoggerKilled(CombatLoggerKilledEvent event) {
+    if (event.getKiller() != null) {
+        event.getKiller().sendMessage("You took " + event.getOwnerName() + "'s loot.");
+    }
+}
+```

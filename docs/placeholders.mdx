@@ -1,0 +1,25 @@
+---
+title: Placeholders
+description: PandaCombat's PlaceholderAPI placeholders.
+---
+
+Install [PlaceholderAPI](https://www.spigotmc.org/resources/placeholderapi.6245/) and PandaCombat registers its placeholders on start. No eCloud download is needed.
+
+| Placeholder | Value |
+|---|---|
+| `%pandacombat_tagged%` | `true` while the player is in combat, else `false` |
+| `%pandacombat_time_left%` | Seconds left on the tag (rounded up), `0` if not tagged |
+| `%pandacombat_opponent%` | Name of the last player fought during this tag, empty if none |
+| `%pandacombat_kills%` | PvP kills |
+| `%pandacombat_deaths%` | PvP deaths and deaths while tagged |
+| `%pandacombat_kdr%` | Kills per death with two decimals |
+| `%pandacombat_streak%` | Kills since the last death |
+| `%pandacombat_best_streak%` | Highest streak |
+| `%pandacombat_pvp%` | `on` or `off` (the player's `/pvp` switch) |
+| `%pandacombat_protected%` | `true` while the player has newbie protection |
+| `%pandacombat_top_<category>_<n>_name%` | Name at position `n` (1 to 10) |
+| `%pandacombat_top_<category>_<n>_value%` | Value at position `n` |
+
+Categories: `kills`, `deaths`, `kdr`, `streak`, `best_streak`. Example: `%pandacombat_top_kills_1_name%`.
+
+Stats placeholders show values for online players. Leaderboards are recalculated every `leaderboards.refresh-seconds` (300 by default), so they can lag a few minutes behind.

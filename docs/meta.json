@@ -1,0 +1,15 @@
+{
+  "title": "PandaCombat",
+  "description": "Combat tagging",
+  "root": true,
+  "icon": "pandacombat",
+  "pages": [
+    "index",
+    "getting-started",
+    "configuration",
+    "commands-permissions",
+    "placeholders",
+    "api",
+    "faq"
+  ]
+}

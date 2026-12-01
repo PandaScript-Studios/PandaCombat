@@ -1,0 +1,107 @@
+---
+title: Configuration
+description: Every setting in PandaCombat's config.yml.
+---
+
+After editing `config.yml`, run `/combat doctor` and then `/combat reload`. Changes under `storage` need a restart. Times are in seconds.
+
+## Storage
+
+| Key | Default | Meaning |
+|---|---|---|
+| `storage.type` | `sqlite` | `sqlite` (a file in the plugin folder) or `mysql` (MySQL or MariaDB) |
+| `storage.mysql.host`, `port`, `database`, `username`, `password` | `localhost`, `3306`, `pandacombat`, `root`, `''` | MySQL connection |
+| `storage.mysql.pool-size` | `4` | Database connections |
+| `storage.mysql.parameters` | `useSSL=false` | Extra JDBC URL parameters |
+| `server-name` | `default` | Must be different on each server sharing one MySQL database |
+| `update-checker` | `true` | Check for new versions at start and every 6 hours |
+
+## Tagging
+
+| Key | Default | Meaning |
+|---|---|---|
+| `tag.duration` | `15` | How long a tag lasts after the last hit |
+| `tag.disabled-worlds` | `[]` | Worlds where nobody is tagged |
+| `tag.tag-attacker` | `true` | Tag the player who hits |
+| `tag.tag-victim` | `true` | Tag the player who is hit |
+| `tag.explosions.tnt` | `true` | Tag players hurt by TNT another player lit |
+| `tag.explosions.end-crystal` | `true` | Tag players hurt by an end crystal another player hit |
+| `tag.explosions.respawn-anchor` | `true` | Tag players hurt by a respawn anchor another player set off outside the nether |
+| `display.mode` | `both` | Timer: `actionbar`, `bossbar`, `both` or `none`. Players can change their own with `/combat display`. |
+| `display.bossbar-color` | `red` | `pink`, `blue`, `red`, `green`, `yellow`, `purple` or `white` |
+
+## Combat logging
+
+| Key | Default | Meaning |
+|---|---|---|
+| `combat-log.punishment` | `npc` | `npc`, `kill` or `none` |
+| `combat-log.npc.duration` | `10` | How long the stand-in stays |
+| `combat-log.npc.entity` | `auto` | `auto`: a mannequin (player-shaped, with the player's skin) on 1.21.9+, the fallback mob before. `mob`: always the fallback mob. |
+| `combat-log.npc.fallback-mob` | `husk` | A mob that can wear armour and doesn't burn in daylight |
+| `combat-log.exempt-kick-causes` | `[RESTART_COMMAND]` | Kick causes that aren't punished ([list](https://jd.papermc.io/paper/1.21.11/org/bukkit/event/player/PlayerKickEvent.Cause.html)) |
+| `combat-log.exempt-kick-reasons` | `[]` | Kicks whose reason contains one of these texts aren't punished |
+| `combat-log.exempt-timeout` | `false` | `true`: a lost connection isn't punished |
+
+The stand-in has the player's health, name, armour and held items. While it stands, the chunk stays loaded. If a WorldGuard region or another plugin stops the spawn, the player isn't punished and the console says why.
+
+## Command blocker
+
+| Key | Default | Meaning |
+|---|---|---|
+| `command-blocker.mode` | `blacklist` | `blacklist` blocks the listed commands; `whitelist` allows only them |
+| `command-blocker.commands` | spawn, home, warp, tpa, ... | Commands without the slash. Aliases and `plugin:command` forms match too. `team home` blocks only that subcommand. |
+
+## Item rules
+
+Each entry under `item-rules` is `{mode: allow|block|cooldown, seconds: N}` and applies only while the player is tagged. The cooldown starts when the item is used and shows as the normal cooldown shade. Cooldowns end with the tag.
+
+| Key | Default | Covers |
+|---|---|---|
+| `ender-pearl` | cooldown 15 | Throwing pearls |
+| `chorus-fruit` | cooldown 15 | Eating chorus fruit |
+| `golden-apple` | allow | Eating golden apples |
+| `enchanted-golden-apple` | cooldown 30 | Eating enchanted golden apples |
+| `totem` | allow | Totems of undying (allow or block only) |
+| `wind-charge` | allow | Throwing wind charges |
+| `mace` | allow | Hitting with a mace |
+| `trident-riptide` | allow | Riptide tridents |
+| `firework-rocket` | allow | Boosting with fireworks while gliding, or placing them |
+| `elytra` | block | Starting to glide |
+| `bow`, `crossbow` | allow | Shooting |
+
+## Potion effects
+
+| Key | Default | Meaning |
+|---|---|---|
+| `banned-effects` | `[]` | Effect ids nobody can have, from any source, e.g. `[strength, invisibility]`. `pandacombat.bypass.effect.<id>` lets a player keep one. |
+
+## Safe zones
+
+| Key | Default | Meaning |
+|---|---|---|
+| `safe-zones.worldguard` | `true` | WorldGuard regions with `pvp deny` are safe zones |
+| `safe-zones.wall.enabled` | `true` | Show tagged players a wall at the edge of nearby safe zones. It exists only on their screen and never changes the world. |
+| `safe-zones.wall.block` | `red_stained_glass` | The wall block |
+| `safe-zones.wall.radius` | `6` | How far around the player the wall is drawn (1 to 12) |
+
+Built-in zones also turn PvP off inside them. Tagged players are pushed back when they walk in, their pearls and chorus fruit can't land inside, and anyone found inside a zone while tagged is moved back to where they last stood outside.
+
+## Protection and /pvp
+
+| Key | Default | Meaning |
+|---|---|---|
+| `newbie-protection.enabled` | `true` | Protect new players |
+| `newbie-protection.minutes` | `60` | Minutes of play time (the vanilla statistic) a player is protected for |
+| `newbie-protection.bossbar` | `true` | Show the time left in a boss bar |
+| `pvp-toggle.enabled` | `true` | Let players turn their own PvP off with `/pvp off` |
+| `pvp-toggle.cooldown` | `30` | Seconds between switches |
+| `pvp-toggle.forced-worlds` | `[]` | Worlds where PvP is always on: protection and `/pvp off` don't apply |
+
+## Stats
+
+| Key | Default | Meaning |
+|---|---|---|
+| `leaderboards.refresh-seconds` | `300` | How often `/combat top` and the top placeholders are recalculated (at least 30) |
+| `kill-recap` | `true` | After a PvP death, tell the victim their killer's health, weapon and armour |
+
+Deaths count PvP deaths and deaths while tagged. A streak resets on death.

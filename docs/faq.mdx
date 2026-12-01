@@ -1,0 +1,40 @@
+---
+title: FAQ
+description: Common questions about PandaCombat.
+---
+
+## Can the combat logger duplicate or delete items?
+
+No. The player's items never leave their own save file until the stand-in dies; the stand-in carries copies. When it dies, the database records the death before the copies drop. When the owner next joins, their inventory is cleared and saved before the punishment is marked as done. If the server stops or crashes while a stand-in stands, the owner keeps everything and the leftover stand-in is removed when its chunk loads. This is tested by killing the server process (`kill -9`) with a stand-in alive and right after one is killed.
+
+## Does a restart punish everyone who was in combat?
+
+No. Plugins stop before players are disconnected, so a restart is never combat logging. Tags are saved and come back with the same time left when players rejoin. `/restart` kicks are exempt by default (`combat-log.exempt-kick-causes`).
+
+## Why is the stand-in a husk?
+
+Player-shaped mannequins exist from Minecraft 1.21.9. On 1.20.6 to 1.21.8 the stand-in is `combat-log.npc.fallback-mob` (a husk by default) with the player's name, armour and held item.
+
+## What about server networks?
+
+Put every server on one MySQL database and give each a different `server-name`. Stats, PvP settings and the time left on a tag follow players between servers. A stand-in belongs to the server it stood on; if it was killed, the punishment happens the next time the player joins that server. Switching servers through the proxy while tagged counts as logging out on the server they left.
+
+## Do I need WorldGuard for safe zones?
+
+No. `/combat zone pos1`, `pos2` and `create` make zones without it. With WorldGuard installed, regions with `pvp deny` count as safe zones as well. WorldGuard doesn't support Folia, so on Folia use built-in zones.
+
+## Can players walk through the safe-zone wall with a hacked client?
+
+The wall exists only on the tagged player's screen; the server never places real blocks. It also checks every move: a tagged player who steps into a zone is put back, and one found inside a zone (after a pearl or teleport) is moved back out.
+
+## Why aren't my existing players protected?
+
+Newbie protection uses the vanilla play-time statistic. Players who already have more than `newbie-protection.minutes` of play time aren't new.
+
+## Do Citizens NPCs get tagged?
+
+No. Entities that are players with `NPC` metadata are never tagged or protected.
+
+## Where are bStats statistics?
+
+PandaCombat 1.0.0 sends no bStats data.

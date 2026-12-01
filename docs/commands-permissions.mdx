@@ -1,0 +1,50 @@
+---
+title: Commands and permissions
+description: Every PandaCombat command and permission.
+---
+
+`/combat` also works as `/pandacombat` and `/ct`.
+
+## Player commands
+
+| Command | What it does | Permission |
+|---|---|---|
+| `/combat` | Whether you are in combat, with whom and for how long | `pandacombat.use` |
+| `/combat display` | Switches your timer off, or back to the server default | `pandacombat.display` |
+| `/combat display <actionbar\|bossbar\|both\|none>` | Chooses how your timer is shown | `pandacombat.display` |
+| `/combat stats` | Your kills, deaths, K/D, streak and best streak | `pandacombat.use` |
+| `/combat stats <player>` | Another player's stats, online or not | `pandacombat.stats.others` |
+| `/combat top [kills\|deaths\|kdr\|streak\|best_streak]` | The top 10 (kills if no category) | `pandacombat.use` |
+| `/pvp` | Ends your newbie protection if you have it; otherwise switches your PvP | `pandacombat.pvp` |
+| `/pvp on` / `/pvp off` | Turns your PvP on or off (not while tagged, with a cooldown) | `pandacombat.pvp` |
+| `/pvp status` | Your PvP setting and protection time left | `pandacombat.pvp` |
+
+## Admin commands
+
+All need `pandacombat.admin` (ops by default).
+
+| Command | What it does |
+|---|---|
+| `/combat tag <player> [seconds]` | Puts a player in combat (default: `tag.duration`) |
+| `/combat untag <player>` | Ends a player's combat |
+| `/combat zone pos1` / `pos2` | Marks a corner of a new safe zone where you stand |
+| `/combat zone create <name>` | Saves the zone between pos1 and pos2 |
+| `/combat zone delete <name>` | Deletes a zone |
+| `/combat zone list` | Lists the built-in zones |
+| `/combat reload` | Re-reads `config.yml`, `messages.yml` and `zones.yml` (storage needs a restart) |
+| `/combat doctor` | Checks the config, database, hooks and zones and lists problems |
+
+## Permissions
+
+| Permission | Default | Effect |
+|---|---|---|
+| `pandacombat.use` | everyone | `/combat`, `/combat stats`, `/combat top` |
+| `pandacombat.display` | everyone | `/combat display` |
+| `pandacombat.stats.others` | everyone | `/combat stats <player>` |
+| `pandacombat.pvp` | everyone | `/pvp` |
+| `pandacombat.bypass` | nobody | Never tagged by fights |
+| `pandacombat.bypass.commands` | nobody | Use any command while tagged |
+| `pandacombat.bypass.effect.<effect>` | nobody | Keep a banned potion effect, e.g. `pandacombat.bypass.effect.strength` |
+| `pandacombat.admin` | ops | Admin commands and update notices on join |
+
+Ops don't bypass tagging by default. Give `pandacombat.bypass` to staff who should never be tagged.

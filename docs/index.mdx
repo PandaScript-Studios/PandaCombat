@@ -1,0 +1,48 @@
+---
+title: PandaCombat
+description: A free, open-source combat-tag plugin for Paper, Purpur and Folia.
+---
+
+PandaCombat stops players from escaping fights. A player who hits another player is "in combat" for a few seconds, and can't log out, teleport away, run into a safe zone or use blocked items until it runs out. A player who logs out anyway leaves a stand-in behind that others can kill for their items.
+
+PandaCombat is free and open source under the MIT licence.
+
+- Source code: [github.com/PandaScript-Studios/PandaCombat](https://github.com/PandaScript-Studios/PandaCombat)
+- Downloads: [BuiltByBit](https://builtbybit.com/resources/142727/) and [GitHub releases](https://github.com/PandaScript-Studios/PandaCombat/releases/latest)
+
+## Requirements
+
+| What | Version |
+|---|---|
+| Server | Paper, Purpur or Folia |
+| Minecraft | 1.20.6 up to 26.x (one jar for all of them) |
+| Java | 21 or newer |
+
+PandaCombat is tested on Paper and Folia 1.21.11, and starts cleanly on Paper 1.20.6 and 26.3.
+
+### Optional plugins
+
+| Plugin | What it adds |
+|---|---|
+| [PlaceholderAPI](https://www.spigotmc.org/resources/placeholderapi.6245/) | `%pandacombat_...%` placeholders for scoreboards and tab lists. |
+| [WorldGuard](https://enginehub.org/worldguard) | Regions with `pvp deny` become safe zones. WorldGuard doesn't run on Folia. |
+
+Storage works out of the box with SQLite. You can switch to MySQL or MariaDB in `config.yml`.
+
+## Features
+
+- **Combat tag** from melee, projectiles, potions, and TNT, end crystals or respawn anchors another player set off.
+- **Timer** in the action bar, a boss bar, both or neither, switchable per player.
+- **Combat-logger NPC**: a stand-in with the player's name, skin, armour and held item. Kill it and it drops their inventory; they die when they come back. Crash-safe: items can't be duplicated or lost.
+- **Tag survives restarts and server switches** (with a shared MySQL database).
+- **Command blocker**, **item rules** (block or cooldown pearls, apples, maces, elytra and more) and **potion effect bans**.
+- **Safe zones** built in or from WorldGuard, with a wall only tagged players see and server-side push-back.
+- **Newbie protection** and a **PvP toggle** with a cooldown.
+- **Stats**, leaderboards and a **kill recap**.
+- **PlaceholderAPI**, **events** and an **API** for developers.
+
+## Where to start
+
+1. [Getting started](/pandacombat/getting-started): install, first checks, making a safe zone.
+2. [Configuration](/pandacombat/configuration): every setting.
+3. [Commands and permissions](/pandacombat/commands-permissions).

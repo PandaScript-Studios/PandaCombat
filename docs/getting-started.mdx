@@ -1,0 +1,56 @@
+---
+title: Getting started
+description: Install PandaCombat, check the setup and create your first safe zone.
+---
+
+## Install
+
+1. Download `PandaCombat-1.0.0.jar` and put it in your server's `plugins/` folder.
+2. Restart the server (don't use `/reload`).
+3. Run `/combat doctor` as an op. It lists anything wrong with the config, the database or the hooks. "No problems found" means you are ready.
+
+The first start creates `plugins/PandaCombat/`:
+
+| File | What it holds |
+|---|---|
+| `config.yml` | All settings. See [Configuration](/pandacombat/configuration). |
+| `messages.yml` | Every message, in MiniMessage. Set one to `''` to turn it off. |
+| `zones.yml` | Built-in safe zones (made with `/combat zone`). |
+| `data.db` | The SQLite database: stats, settings, saved tags and combat loggers. |
+
+## What players see
+
+- When they hit or are hit by another player, they get "You are in combat" and a timer in the action bar and a boss bar. The timer restarts with each hit.
+- While tagged, listed commands are blocked, item rules apply, and they can't enter safe zones.
+- If they log out while tagged, a stand-in with their name, armour and held item appears where they stood. Others can kill it for their items. If nobody does within 10 seconds, it disappears and they keep everything.
+- New players have PvP protection for their first 60 minutes of play time. `/pvp` ends it early.
+
+## Make a safe zone
+
+Safe zones are boxes where nobody can fight and tagged players can't enter.
+
+1. Stand at one corner and run `/combat zone pos1`.
+2. Stand at the opposite corner (higher or lower) and run `/combat zone pos2`.
+3. Run `/combat zone create spawn`.
+
+Make the box tall enough that players can't jump over it. `/combat zone list` shows your zones, `/combat zone delete spawn` removes one.
+
+With WorldGuard installed, regions with `pvp deny` are safe zones too:
+
+```
+/rg flag spawn pvp deny
+```
+
+## Choose the punishment
+
+`combat-log.punishment` in `config.yml`:
+
+- `npc` (default): the stand-in described above.
+- `kill`: the player dies on the spot when they log out and drops everything.
+- `none`: nothing happens, but the tag is still saved and comes back when they join.
+
+Restarts (`/restart`) never count as combat logging. Add kick causes or reason texts under `combat-log.exempt-kick-causes` and `exempt-kick-reasons` for other kicks that shouldn't be punished.
+
+## Networks
+
+Put every server on the same MySQL database and give each a different `server-name`. Stats, PvP settings and the time left on a tag then follow players between servers. A combat logger belongs to the server it stood on: if it was killed, the player is punished the next time they join that server.
