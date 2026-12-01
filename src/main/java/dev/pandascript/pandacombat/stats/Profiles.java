@@ -37,8 +37,11 @@ public final class Profiles {
         online.put(profile.uuid(), profile);
     }
 
+    /**
+     * Forgets a player who left. Data loaded for a login in progress stays: with "logged in from another location"
+     * the old session quits after the new one's prelogin.
+     */
     public void quit(UUID uuid) {
         online.remove(uuid);
-        joining.remove(uuid);
     }
 }

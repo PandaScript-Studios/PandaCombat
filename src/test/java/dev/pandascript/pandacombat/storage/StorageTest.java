@@ -98,14 +98,44 @@ class StorageTest {
     }
 
     @Test
-    void savedTagIsTakenOnce() throws Exception {
+    void savedTagIsReadWithoutDeletingUntilDeleted() throws Exception {
         storage.saveTag(alice, new Storage.SavedTag(9_000, bob, "Bob"));
         storage.saveTag(alice, new Storage.SavedTag(7_000, bob, "Bob"));
         storage.flush();
-        Storage.SavedTag tag = storage.takeTag(alice);
-        assertEquals(7_000, tag.remainingMs());
+        long now = System.currentTimeMillis();
+        Storage.SavedTag tag = storage.readTag(alice, now);
         assertEquals(bob, tag.opponent());
-        assertNull(storage.takeTag(alice));
+        assertTrue(tag.remainingMs() > 6_000 && tag.remainingMs() <= 7_000, String.valueOf(tag.remainingMs()));
+        // A login that never reaches the world must not lose the tag.
+        assertTrue(storage.readTag(alice, now) != null);
+        storage.deleteTag(alice);
+        storage.flush();
+        assertNull(storage.readTag(alice, now));
+    }
+
+    @Test
+    void savedTagCountsDownWhileOfflineAndExpires() throws Exception {
+        storage.saveTag(alice, new Storage.SavedTag(10_000, bob, "Bob"));
+        storage.flush();
+        long now = System.currentTimeMillis();
+        Storage.SavedTag later = storage.readTag(alice, now + 4_000);
+        assertTrue(later.remainingMs() <= 6_000 && later.remainingMs() > 5_000, String.valueOf(later.remainingMs()));
+        assertNull(storage.readTag(alice, now + 10_500), "a tag saved long ago must not come back at an unrelated login");
+    }
+
+    @Test
+    void serverNameCanOnlyBeHeldByOneLiveServer() throws Exception {
+        long now = 1_000_000;
+        assertTrue(storage.claimServer("survival", "install-a", now, 60_000));
+        assertTrue(storage.claimServer("survival", "install-a", now + 5_000, 60_000), "a restart of the same server reclaims it");
+        assertFalse(storage.claimServer("survival", "install-b", now + 10_000, 60_000), "a second live server is refused");
+        assertTrue(storage.claimServer("lobby", "install-b", now + 10_000, 60_000));
+        assertTrue(storage.heartbeat("survival", "install-a", now + 30_000));
+        assertFalse(storage.heartbeat("survival", "install-b", now + 30_000));
+        assertTrue(storage.claimServer("survival", "install-b", now + 100_000, 60_000), "a dead holder's claim goes stale");
+        assertFalse(storage.heartbeat("survival", "install-a", now + 100_000), "the old holder learns it lost the name");
+        storage.releaseServer("survival", "install-b");
+        assertTrue(storage.claimServer("survival", "install-a", now + 100_001, 60_000));
     }
 
     private Storage.LoggerRow logger(String server) {

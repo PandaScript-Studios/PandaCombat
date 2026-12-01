@@ -3,7 +3,6 @@ package dev.pandascript.pandacombat.command;
 import dev.pandascript.pandacombat.PandaCombatPlugin;
 import dev.pandascript.pandacombat.config.Settings;
 import dev.pandascript.pandacombat.rules.ItemRule;
-import dev.pandascript.pandacombat.storage.Database;
 import dev.pandascript.pandacombat.util.Compat;
 import dev.pandascript.pandacombat.util.Sched;
 import dev.pandascript.pandacombat.zone.Zone;
@@ -32,8 +31,13 @@ final class Doctor {
         if (!plugin.storage().ping()) {
             problems.add("The database doesn't answer.");
         }
-        if (plugin.storage().kind() == Database.Kind.MYSQL && "default".equals(s.serverName)) {
-            notes.add("Using MySQL with server-name 'default'. Give each server sharing the database its own server-name.");
+        if (s.punishment == Settings.Punishment.NPC) {
+            for (org.bukkit.World w : Bukkit.getWorlds()) {
+                if (plugin.loggers().mobDespawnsIn(w)) {
+                    problems.add("World '" + w.getName() + "' is peaceful, so the " + plugin.loggers().npcType()
+                            + " combat logger can't stay there; players who log out in combat there are killed instead.");
+                }
+            }
         }
 
         if (s.punishment == Settings.Punishment.NPC) {

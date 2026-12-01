@@ -67,7 +67,9 @@ public final class Database implements AutoCloseable {
                         + " name VARCHAR(16) NOT NULL, server VARCHAR(32) NOT NULL, world VARCHAR(64) NOT NULL,"
                         + " x DOUBLE NOT NULL, y DOUBLE NOT NULL, z DOUBLE NOT NULL, items " + text + " NOT NULL,"
                         + " xp INT NOT NULL, state VARCHAR(10) NOT NULL, killer VARCHAR(16), created BIGINT NOT NULL,"
-                        + " expires BIGINT NOT NULL, updated BIGINT NOT NULL)"
+                        + " expires BIGINT NOT NULL, updated BIGINT NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS pc_servers (name VARCHAR(32) PRIMARY KEY, instance VARCHAR(36) NOT NULL,"
+                        + " heartbeat BIGINT NOT NULL)"
         };
         try (Connection c = connection(); Statement st = c.createStatement()) {
             for (String sql : ddl) {

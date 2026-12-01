@@ -43,8 +43,8 @@ import java.util.logging.Level;
 
 public final class PandaCombatPlugin extends JavaPlugin {
 
-    /** bStats plugin id. 0 until PandaCombat is registered on bstats.org; metrics stay off while it is 0. */
-    private static final int BSTATS_ID = 0;
+    private static final int BSTATS_ID = 35823;
+    private static final long CLAIM_STALE_MS = 60_000;
 
     private Sched sched;
     private volatile Settings settings;
@@ -60,6 +60,8 @@ public final class PandaCombatPlugin extends JavaPlugin {
     private ItemRules itemRules;
     private EffectBans effects;
     private UpdateChecker updates;
+    private String instance;
+    private Sched.Cancellable heartbeat;
 
     @Override
     public void onEnable() {
@@ -70,6 +72,12 @@ public final class PandaCombatPlugin extends JavaPlugin {
         for (String problem : settings.problems) {
             getLogger().warning("config.yml: " + problem);
         }
+        String storageProblem = Settings.storageProblem(settings.storageType, settings.serverName);
+        if (storageProblem != null) {
+            getLogger().severe(storageProblem + " PandaCombat is turning itself off.");
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
 
         try {
             Database db = "mysql".equals(settings.storageType)
@@ -78,11 +86,29 @@ public final class PandaCombatPlugin extends JavaPlugin {
                     : Database.sqlite(new File(getDataFolder(), "data.db"));
             db.migrate();
             storage = new Storage(db, getLogger());
+            instance = instanceId();
+            if (!storage.claimServer(settings.serverName, instance, System.currentTimeMillis(), CLAIM_STALE_MS)) {
+                getLogger().severe("server-name '" + settings.serverName + "' is in use by another running server on the same"
+                        + " database. Give this server its own server-name. PandaCombat is turning itself off.");
+                instance = null;
+                Bukkit.getPluginManager().disablePlugin(this);
+                return;
+            }
         } catch (Exception e) {
             getLogger().log(Level.SEVERE, "Storage could not start, PandaCombat is turning itself off", e);
             Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
+        heartbeat = sched.asyncTimer(15, 15, java.util.concurrent.TimeUnit.SECONDS, () -> {
+            try {
+                if (!storage.heartbeat(settings.serverName, instance, System.currentTimeMillis())) {
+                    getLogger().severe("Another server took over server-name '" + settings.serverName
+                            + "'. Two servers with one name will end and apply each other's combat loggers; give each its own name.");
+                }
+            } catch (SQLException e) {
+                getLogger().log(Level.WARNING, "Could not refresh the server-name claim", e);
+            }
+        });
 
         profiles = new Profiles();
         stats = new StatsService(profiles, storage);
@@ -146,10 +172,18 @@ public final class PandaCombatPlugin extends JavaPlugin {
                 + ", " + zones.zones().size() + " safe zone(s).");
     }
 
-    private void startMetrics() {
-        if (BSTATS_ID == 0) {
-            return;
+    /** A random id for this server folder, kept in instance-id, so a restart reclaims its own server-name at once. */
+    private String instanceId() throws java.io.IOException {
+        java.nio.file.Path file = getDataFolder().toPath().resolve("instance-id");
+        if (java.nio.file.Files.exists(file)) {
+            return java.nio.file.Files.readString(file).trim();
         }
+        String id = UUID.randomUUID().toString();
+        java.nio.file.Files.writeString(file, id);
+        return id;
+    }
+
+    private void startMetrics() {
         Metrics metrics = new Metrics(this, BSTATS_ID);
         metrics.addCustomChart(new SimplePie("storage_type", () -> settings.storageType));
         metrics.addCustomChart(new SimplePie("punishment", () -> settings.punishment.name().toLowerCase(Locale.ROOT)));
@@ -166,6 +200,9 @@ public final class PandaCombatPlugin extends JavaPlugin {
         if (leaderboards != null) {
             leaderboards.stop();
         }
+        if (heartbeat != null) {
+            heartbeat.cancel();
+        }
         if (storage == null) {
             return;
         }
@@ -181,6 +218,13 @@ public final class PandaCombatPlugin extends JavaPlugin {
                 } catch (SQLException ex) {
                     getLogger().log(Level.SEVERE, "Could not save the combat tag of " + e.getKey(), ex);
                 }
+            }
+        }
+        if (instance != null) {
+            try {
+                storage.releaseServer(settings.serverName, instance);
+            } catch (SQLException e) {
+                getLogger().log(Level.WARNING, "Could not release server-name '" + settings.serverName + "'", e);
             }
         }
         storage.close();

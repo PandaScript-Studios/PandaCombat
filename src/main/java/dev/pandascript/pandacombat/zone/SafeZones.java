@@ -13,6 +13,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.util.Vector;
 
@@ -167,6 +168,18 @@ public final class SafeZones implements Listener {
         return wg != null && wg.pvpDenied(loc);
     }
 
+    private boolean safeColumn(Location loc) {
+        World world = loc.getWorld();
+        Location probe = loc.clone();
+        for (int y = world.getMinHeight(); y < world.getMaxHeight(); y += 8) {
+            probe.setY(y);
+            if (isSafe(probe)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean nearAny(Location loc, int distance) {
         String world = loc.getWorld().getName();
         for (Zone z : zones) {
@@ -185,7 +198,7 @@ public final class SafeZones implements Listener {
         Guard g = guards.computeIfAbsent(player.getUniqueId(), k -> new Guard());
         Location loc = player.getLocation();
         if (isSafe(loc)) {
-            if (g.lastOutside != null && g.lastOutside.getWorld().equals(loc.getWorld())) {
+            if (g.lastOutside != null) {
                 player.teleportAsync(g.lastOutside);
                 tell(player, g);
             }
@@ -229,6 +242,18 @@ public final class SafeZones implements Listener {
             return;
         }
         if (isSafe(e.getTo()) && !isSafe(e.getFrom())) {
+            e.setCancelled(true);
+            tell(e.getPlayer(), guards.computeIfAbsent(e.getPlayer().getUniqueId(), k -> new Guard()));
+        }
+    }
+
+    /**
+     * A portal whose exit is in a safe zone is refused while tagged. The event's destination is only the spot where
+     * the exit will be searched for (its height is the entry's), so any safe block in that column counts.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPortal(PlayerPortalEvent e) {
+        if (e.getTo() != null && plugin.combat().isTagged(e.getPlayer().getUniqueId()) && safeColumn(e.getTo())) {
             e.setCancelled(true);
             tell(e.getPlayer(), guards.computeIfAbsent(e.getPlayer().getUniqueId(), k -> new Guard()));
         }

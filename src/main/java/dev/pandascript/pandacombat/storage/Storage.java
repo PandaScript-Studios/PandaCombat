@@ -223,26 +223,94 @@ public final class Storage implements AutoCloseable {
         }
     }
 
-    /** Reads and deletes the player's saved tag; null if there is none. */
-    public SavedTag takeTag(UUID uuid) throws SQLException {
+    /**
+     * The player's saved tag with the time spent offline taken off, or null if there is none or it has run out.
+     * Doesn't delete it; see {@link #deleteTag}.
+     */
+    public SavedTag readTag(UUID uuid, long now) throws SQLException {
+        try (Connection c = db.connection();
+             PreparedStatement ps = c.prepareStatement("SELECT remaining_ms, opponent, opponent_name, saved FROM pc_tags WHERE uuid = ?")) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                long left = rs.getLong(1) - Math.max(0, now - rs.getLong(4));
+                if (left <= 0) {
+                    return null;
+                }
+                String opp = rs.getString(2);
+                return new SavedTag(left, opp == null ? null : UUID.fromString(opp), rs.getString(3));
+            }
+        }
+    }
+
+    public void deleteTag(UUID uuid) {
+        update("delete combat tag of " + uuid, "DELETE FROM pc_tags WHERE uuid = ?", uuid);
+    }
+
+    // ---- server names
+
+    /**
+     * Claims {@code name} for this server installation. Succeeds if nobody holds it, this installation already does,
+     * or the holder's last heartbeat is older than {@code staleMs}. Fails while another live server holds it.
+     */
+    public boolean claimServer(String name, String instance, long now, long staleMs) throws SQLException {
         try (Connection c = db.connection()) {
-            SavedTag tag = null;
-            try (PreparedStatement ps = c.prepareStatement("SELECT remaining_ms, opponent, opponent_name FROM pc_tags WHERE uuid = ?")) {
-                ps.setString(1, uuid.toString());
+            String holder = null;
+            long heartbeat = 0;
+            try (PreparedStatement ps = c.prepareStatement("SELECT instance, heartbeat FROM pc_servers WHERE name = ?")) {
+                ps.setString(1, name);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
-                        String opp = rs.getString(2);
-                        tag = new SavedTag(rs.getLong(1), opp == null ? null : UUID.fromString(opp), rs.getString(3));
+                        holder = rs.getString(1);
+                        heartbeat = rs.getLong(2);
                     }
                 }
             }
-            if (tag != null) {
-                try (PreparedStatement ps = c.prepareStatement("DELETE FROM pc_tags WHERE uuid = ?")) {
-                    ps.setString(1, uuid.toString());
+            if (holder == null) {
+                try (PreparedStatement ps = c.prepareStatement("INSERT INTO pc_servers (name, instance, heartbeat) VALUES (?, ?, ?)")) {
+                    ps.setString(1, name);
+                    ps.setString(2, instance);
+                    ps.setLong(3, now);
                     ps.executeUpdate();
+                    return true;
+                } catch (SQLException e) {
+                    return false; // another server inserted it first
                 }
             }
-            return tag;
+            if (!holder.equals(instance) && now - heartbeat <= staleMs) {
+                return false;
+            }
+            try (PreparedStatement ps = c.prepareStatement("UPDATE pc_servers SET instance = ?, heartbeat = ? WHERE name = ?"
+                    + " AND instance = ? AND heartbeat = ?")) {
+                ps.setString(1, instance);
+                ps.setLong(2, now);
+                ps.setString(3, name);
+                ps.setString(4, holder);
+                ps.setLong(5, heartbeat);
+                return ps.executeUpdate() == 1;
+            }
+        }
+    }
+
+    /** Refreshes this installation's claim. False if another server has taken the name over. */
+    public boolean heartbeat(String name, String instance, long now) throws SQLException {
+        try (Connection c = db.connection();
+             PreparedStatement ps = c.prepareStatement("UPDATE pc_servers SET heartbeat = ? WHERE name = ? AND instance = ?")) {
+            ps.setLong(1, now);
+            ps.setString(2, name);
+            ps.setString(3, instance);
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    public void releaseServer(String name, String instance) throws SQLException {
+        try (Connection c = db.connection();
+             PreparedStatement ps = c.prepareStatement("DELETE FROM pc_servers WHERE name = ? AND instance = ?")) {
+            ps.setString(1, name);
+            ps.setString(2, instance);
+            ps.executeUpdate();
         }
     }
 

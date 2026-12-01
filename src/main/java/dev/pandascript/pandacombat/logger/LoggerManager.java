@@ -28,6 +28,7 @@ import org.bukkit.event.entity.EntityCombustEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityPortalEvent;
+import org.bukkit.event.entity.EntityResurrectEvent;
 import org.bukkit.event.entity.EntityTransformEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
@@ -53,7 +54,9 @@ import java.util.logging.Level;
  * before the copies drop. When the owner next joins this server, a KILLED logger clears their inventory, saves the
  * player file, and only then is marked APPLIED. Every other ending (the NPC survives, the owner comes back, the server
  * stops or crashes) drops nothing and leaves the owner's items alone. Each state change goes through one
- * compare-and-set in memory and a guarded UPDATE in the database, so two endings can't both happen.
+ * compare-and-set in memory and a guarded UPDATE in the database, so two endings can't both happen. The NPC's death
+ * (compare-and-set plus storing KILLED) and the owner's join (compare-and-set plus reading KILLED rows) each hold the
+ * logger's lock, so a join can't miss a kill that happened while the owner was still connecting.
  */
 public final class LoggerManager implements Listener {
 
@@ -62,6 +65,16 @@ public final class LoggerManager implements Listener {
     public static final String APPLIED = "APPLIED";
     public static final String EXPIRED = "EXPIRED";
     public static final String RETURNED = "RETURNED";
+
+    /** What happened when a tagged player logged out. */
+    public enum SpawnResult {
+        /** An NPC stands in. */
+        SPAWNED,
+        /** Another plugin cancelled {@link CombatLoggerSpawnEvent}: no NPC and no punishment. */
+        CANCELLED,
+        /** The NPC couldn't be stored or spawned; the caller falls back to killing the player. */
+        FAILED
+    }
 
     private static final long SWEEP_GRACE_MS = 5000;
 
@@ -83,7 +96,6 @@ public final class LoggerManager implements Listener {
     private final NamespacedKey key;
     private final Map<String, Active> byId = new ConcurrentHashMap<>();
     private final Map<UUID, Active> byOwner = new ConcurrentHashMap<>();
-    private final Map<UUID, List<Storage.LoggerRow>> pending = new ConcurrentHashMap<>();
     private Sched.Cancellable sweeper;
 
     public LoggerManager(PandaCombatPlugin plugin) {
@@ -136,12 +148,17 @@ public final class LoggerManager implements Listener {
 
     // ---- spawning (quit, player's thread)
 
-    /** Puts an NPC in for a tagged player who is logging out. Returns false if none was spawned. */
-    public boolean spawn(Player player) {
+    /** Puts an NPC in for a tagged player who is logging out. */
+    public SpawnResult spawn(Player player) {
         CombatLoggerSpawnEvent event = new CombatLoggerSpawnEvent(player, plugin.settings().npcSeconds);
         Bukkit.getPluginManager().callEvent(event);
         if (event.isCancelled()) {
-            return false;
+            return SpawnResult.CANCELLED;
+        }
+        if (mobDespawnsIn(player.getWorld())) {
+            plugin.getLogger().warning("The combat logger mob (" + npcType() + ") can't stay in the peaceful world "
+                    + player.getWorld().getName() + "; " + player.getName() + " is killed instead.");
+            return SpawnResult.FAILED;
         }
         int seconds = event.getDurationSeconds();
         PlayerInventory inv = player.getInventory();
@@ -160,22 +177,23 @@ public final class LoggerManager implements Listener {
             storage().insertLogger(row);
         } catch (SQLException e) {
             plugin.getLogger().log(Level.SEVERE, "Could not store a combat logger for " + player.getName()
-                    + "; no NPC was spawned and they keep their items", e);
-            return false;
+                    + "; they are killed instead", e);
+            return SpawnResult.FAILED;
         }
         LivingEntity npc;
         try {
             npc = spawnEntity(player, at, row.id());
         } catch (RuntimeException e) {
-            plugin.getLogger().log(Level.SEVERE, "Could not spawn the combat logger NPC for " + player.getName(), e);
+            plugin.getLogger().log(Level.SEVERE, "Could not spawn the combat logger NPC for " + player.getName()
+                    + "; they are killed instead", e);
             storage().moveLoggerLater(row.id(), ALIVE, EXPIRED);
-            return false;
+            return SpawnResult.FAILED;
         }
         if (npc == null || !npc.isValid()) {
             plugin.getLogger().warning("The combat logger NPC for " + player.getName() + " was not spawned"
-                    + " (another plugin or a region flag stopped the spawn); they keep their items.");
+                    + " (another plugin or a region flag stopped the spawn); they are killed instead.");
             storage().moveLoggerLater(row.id(), ALIVE, EXPIRED);
-            return false;
+            return SpawnResult.FAILED;
         }
         Active a = new Active(row, items, at.clone());
         a.entity = npc;
@@ -183,7 +201,17 @@ public final class LoggerManager implements Listener {
         byOwner.put(row.owner(), a);
         at.getWorld().addPluginChunkTicket(at.getBlockX() >> 4, at.getBlockZ() >> 4, plugin);
         npc.getScheduler().runDelayed(plugin, t -> expire(a), null, seconds * 20L);
-        return true;
+        return SpawnResult.SPAWNED;
+    }
+
+    /** True if the NPC would be a monster in a peaceful world, where the game removes it at once. */
+    public boolean mobDespawnsIn(World world) {
+        if (!plugin.settings().npcMobOnly && Compat.hasMannequin()) {
+            return false;
+        }
+        Class<?> type = fallbackType().getEntityClass();
+        return world.getDifficulty() == org.bukkit.Difficulty.PEACEFUL && type != null
+                && org.bukkit.entity.Monster.class.isAssignableFrom(type);
     }
 
     private LivingEntity spawnEntity(Player player, Location at, String id) {
@@ -240,7 +268,7 @@ public final class LoggerManager implements Listener {
     // ---- endings
 
     /** The NPC died: store KILLED, then let the copies drop. NPC's thread. */
-    @EventHandler(priority = EventPriority.HIGHEST)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDeath(EntityDeathEvent e) {
         String id = e.getEntity().getPersistentDataContainer().get(key, PersistentDataType.STRING);
         if (id == null) {
@@ -249,26 +277,31 @@ public final class LoggerManager implements Listener {
         e.getDrops().clear();
         e.setDroppedExp(0);
         Active a = byId.get(id);
-        if (a == null || !a.state.compareAndSet(ALIVE, KILLED)) {
+        if (a == null) {
             return;
         }
         Player killer = e.getEntity().getKiller();
-        try {
-            // On this thread, before anything drops: if the server dies after this line the owner is still punished.
-            if (!storage().moveLogger(id, ALIVE, KILLED, killer == null ? null : killer.getName())) {
+        synchronized (a) {
+            if (!a.state.compareAndSet(ALIVE, KILLED)) {
+                return;
+            }
+            try {
+                // On this thread, before anything drops: if the server dies after this line the owner is still punished.
+                if (!storage().moveLogger(id, ALIVE, KILLED, killer == null ? null : killer.getName())) {
+                    a.state.set(EXPIRED);
+                    plugin.getLogger().severe("Combat logger " + id + " of " + a.row.name()
+                            + " was no longer ALIVE in the database; nothing dropped.");
+                    finish(a);
+                    return;
+                }
+            } catch (SQLException ex) {
                 a.state.set(EXPIRED);
-                plugin.getLogger().severe("Combat logger " + id + " of " + a.row.name()
-                        + " was no longer ALIVE in the database; nothing dropped.");
+                storage().moveLoggerLater(id, ALIVE, EXPIRED);
+                plugin.getLogger().log(Level.SEVERE, "Could not store the death of " + a.row.name()
+                        + "'s combat logger; nothing dropped and they keep their items", ex);
                 finish(a);
                 return;
             }
-        } catch (SQLException ex) {
-            a.state.set(EXPIRED);
-            storage().moveLoggerLater(id, ALIVE, EXPIRED);
-            plugin.getLogger().log(Level.SEVERE, "Could not store the death of " + a.row.name()
-                    + "'s combat logger; nothing dropped and they keep their items", ex);
-            finish(a);
-            return;
         }
         for (ItemStack item : a.items) {
             if (item != null && item.getType() != Material.AIR && item.getAmount() > 0) {
@@ -283,6 +316,14 @@ public final class LoggerManager implements Listener {
             plugin.msg().send(killer, "logger-killed", "player", a.row.name());
         }
         Bukkit.getPluginManager().callEvent(new CombatLoggerKilledEvent(a.row.owner(), a.row.name(), killer, e.getEntity(), e.getDrops()));
+    }
+
+    /** The NPC holds copies of the owner's items, a totem among them: it must not use one. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onResurrect(EntityResurrectEvent e) {
+        if (isNpc(e.getEntity())) {
+            e.setCancelled(true);
+        }
     }
 
     /** The NPC's time is up. NPC's thread. */
@@ -326,30 +367,35 @@ public final class LoggerManager implements Listener {
 
     // ---- the owner comes back
 
-    /** Prelogin (async): finds KILLED loggers waiting for this player on this server. */
-    public void preload(UUID player) throws SQLException {
-        List<Storage.LoggerRow> killed = storage().loggers(player, server(), KILLED);
-        if (killed.isEmpty()) {
-            pending.remove(player);
-        } else {
-            pending.put(player, killed);
-        }
-    }
-
     /**
      * On join, player's thread. Removes a still-standing NPC (the player keeps everything), or applies a killed one.
-     * Returns true if the player was punished.
+     * Returns true if the player was punished. Reads the database on this thread: the answer must reflect a kill
+     * that happened a moment ago, while the player was still connecting.
      */
     public boolean onJoin(Player player) {
-        Active a = byOwner.get(player.getUniqueId());
-        if (a != null && a.state.compareAndSet(ALIVE, RETURNED)) {
-            storage().moveLoggerLater(a.row.id(), ALIVE, RETURNED);
-            removeLater(a);
-            finish(a);
-            plugin.msg().send(player, "logger-returned");
+        UUID uuid = player.getUniqueId();
+        Active a = byOwner.get(uuid);
+        List<Storage.LoggerRow> killed;
+        try {
+            if (a != null) {
+                synchronized (a) {
+                    if (a.state.compareAndSet(ALIVE, RETURNED)) {
+                        storage().moveLoggerLater(a.row.id(), ALIVE, RETURNED);
+                        removeLater(a);
+                        finish(a);
+                        plugin.msg().send(player, "logger-returned");
+                    }
+                    killed = storage().loggers(uuid, server(), KILLED);
+                }
+            } else {
+                killed = storage().loggers(uuid, server(), KILLED);
+            }
+        } catch (SQLException e) {
+            plugin.getLogger().log(Level.SEVERE, "Could not check " + player.getName() + "'s combat loggers; kicking them so nothing is duplicated", e);
+            player.kick(plugin.msg().get("login-failed"));
+            return true;
         }
-        List<Storage.LoggerRow> killed = pending.remove(player.getUniqueId());
-        if (killed == null || killed.isEmpty()) {
+        if (killed.isEmpty()) {
             return false;
         }
         player.getInventory().clear();
@@ -360,16 +406,17 @@ public final class LoggerManager implements Listener {
         // The emptied inventory must be on disk before the logger is marked applied.
         player.saveData();
         for (Storage.LoggerRow row : killed) {
-            storage().moveLoggerLater(row.id(), KILLED, APPLIED);
+            try {
+                storage().moveLogger(row.id(), KILLED, APPLIED, null);
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.SEVERE, "Could not mark combat logger " + row.id()
+                        + " as applied; it will be applied again (to an empty inventory) at the next join", e);
+            }
         }
         Storage.LoggerRow last = killed.get(killed.size() - 1);
         plugin.msg().send(player, "logger-punished", "killer", last.killer() == null ? "-" : last.killer());
         plugin.sched().entityLater(player, 1, () -> player.setHealth(0));
         return true;
-    }
-
-    public void forget(UUID player) {
-        pending.remove(player);
     }
 
     // ---- loaded and stray NPC entities

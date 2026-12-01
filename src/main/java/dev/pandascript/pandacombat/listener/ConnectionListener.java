@@ -3,6 +3,7 @@ package dev.pandascript.pandacombat.listener;
 import dev.pandascript.pandacombat.PandaCombatPlugin;
 import dev.pandascript.pandacombat.api.PlayerCombatTagEvent;
 import dev.pandascript.pandacombat.config.Settings;
+import dev.pandascript.pandacombat.logger.LoggerManager;
 import dev.pandascript.pandacombat.stats.Profile;
 import dev.pandascript.pandacombat.stats.Profiles;
 import dev.pandascript.pandacombat.storage.Storage;
@@ -51,13 +52,15 @@ public final class ConnectionListener implements Listener {
         }
     }
 
-    /** Loads a player's profile, saved tag and waiting punishments. Not on a game thread. */
+    /**
+     * Loads a player's profile and saved tag. Not on a game thread. The tag is only read here and deleted once the
+     * player is in the world, so a login that is refused or abandoned before joining doesn't lose it.
+     */
     public void load(UUID uuid, String name) throws SQLException {
-        // A quick rejoin must see the writes from the last quit (saved tag, applied punishment).
+        // A quick rejoin must see the writes from the last quit.
         plugin.storage().flush();
         Storage.PlayerRow row = plugin.storage().loadPlayer(uuid, name);
-        Storage.SavedTag tag = plugin.storage().takeTag(uuid);
-        plugin.loggers().preload(uuid);
+        Storage.SavedTag tag = plugin.storage().readTag(uuid, System.currentTimeMillis());
         plugin.profiles().loaded(uuid, new Profiles.Joining(new Profile(row), tag));
     }
 
@@ -76,7 +79,8 @@ public final class ConnectionListener implements Listener {
         }
         boolean punished = plugin.loggers().onJoin(player);
         Storage.SavedTag saved = data.tag();
-        if (!punished && saved != null && saved.remainingMs() > 0) {
+        plugin.storage().deleteTag(player.getUniqueId());
+        if (!punished && saved != null) {
             Player opponent = saved.opponent() == null ? null : Bukkit.getPlayer(saved.opponent());
             plugin.combat().tag(player, opponent, saved.opponentName(), PlayerCombatTagEvent.Cause.RESTORED, saved.remainingMs());
         }
@@ -103,12 +107,18 @@ public final class ConnectionListener implements Listener {
         if (tag != null) {
             Settings.Punishment punishment = Bukkit.isStopping() || exempt(kick, e.getReason())
                     ? Settings.Punishment.NONE : plugin.settings().punishment;
+            if (punishment == Settings.Punishment.NPC) {
+                LoggerManager.SpawnResult result = plugin.loggers().spawn(player);
+                if (result == LoggerManager.SpawnResult.SPAWNED) {
+                    Bukkit.getServer().sendMessage(plugin.msg().get("combat-logged-npc", "player", player.getName(),
+                            "seconds", String.valueOf(plugin.settings().npcSeconds)));
+                } else if (result == LoggerManager.SpawnResult.FAILED) {
+                    punishment = Settings.Punishment.KILL;
+                }
+            }
             if (punishment == Settings.Punishment.KILL) {
                 Bukkit.getServer().sendMessage(plugin.msg().get("combat-logged-kill", "player", player.getName()));
                 player.setHealth(0);
-            } else if (punishment == Settings.Punishment.NPC && plugin.loggers().spawn(player)) {
-                Bukkit.getServer().sendMessage(plugin.msg().get("combat-logged-npc", "player", player.getName(),
-                        "seconds", String.valueOf(plugin.settings().npcSeconds)));
             }
             Tag left = plugin.combat().detach(player);
             if (left != null) {
@@ -121,7 +131,6 @@ public final class ConnectionListener implements Listener {
         plugin.protection().forget(player);
         plugin.zones().forget(player);
         plugin.itemRules().clear(player);
-        plugin.loggers().forget(uuid);
         plugin.profiles().quit(uuid);
     }
 

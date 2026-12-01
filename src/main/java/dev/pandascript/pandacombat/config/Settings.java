@@ -241,6 +241,18 @@ public final class Settings {
         return Collections.unmodifiableSet(out);
     }
 
+    /**
+     * Why this storage setup can't run, or null. Servers sharing MySQL resolve combat loggers by server-name, so
+     * the default name there would let one server end or apply another's loggers.
+     */
+    public static String storageProblem(String storageType, String serverName) {
+        if ("mysql".equals(storageType) && "default".equals(serverName)) {
+            return "storage.type is mysql but server-name is still 'default'. Give every server that shares the database"
+                    + " its own server-name.";
+        }
+        return null;
+    }
+
     public boolean taggingDisabledIn(String world) {
         return disabledWorlds.contains(world.toLowerCase(Locale.ROOT));
     }
