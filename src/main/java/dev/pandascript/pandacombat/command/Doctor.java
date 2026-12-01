@@ -26,7 +26,10 @@ final class Doctor {
         List<String> problems = new ArrayList<>(s.problems);
         List<String> notes = new ArrayList<>();
         notes.add("Running on " + (Sched.isFolia() ? "Folia" : "Paper") + " " + Bukkit.getMinecraftVersion()
-                + ", storage " + s.storageType + ", server-name '" + s.serverName + "'.");
+                + ", storage " + s.storageType + ", server-name '" + plugin.serverName().name() + "'.");
+        if (!plugin.serverName().held()) {
+            problems.add("Another server holds server-name '" + plugin.serverName().name() + "', so combat loggers are off here.");
+        }
 
         if (!plugin.storage().ping()) {
             problems.add("The database doesn't answer.");

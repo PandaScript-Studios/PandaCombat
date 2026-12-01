@@ -9,6 +9,7 @@ import dev.pandascript.pandacombat.hook.Placeholders;
 import dev.pandascript.pandacombat.listener.ConnectionListener;
 import dev.pandascript.pandacombat.listener.FightListener;
 import dev.pandascript.pandacombat.logger.LoggerManager;
+import dev.pandascript.pandacombat.logger.ServerName;
 import dev.pandascript.pandacombat.protect.Protection;
 import dev.pandascript.pandacombat.rules.CommandBlocker;
 import dev.pandascript.pandacombat.rules.EffectBans;
@@ -44,7 +45,6 @@ import java.util.logging.Level;
 public final class PandaCombatPlugin extends JavaPlugin {
 
     private static final int BSTATS_ID = 35823;
-    private static final long CLAIM_STALE_MS = 60_000;
 
     private Sched sched;
     private volatile Settings settings;
@@ -60,8 +60,7 @@ public final class PandaCombatPlugin extends JavaPlugin {
     private ItemRules itemRules;
     private EffectBans effects;
     private UpdateChecker updates;
-    private String instance;
-    private Sched.Cancellable heartbeat;
+    private ServerName serverName;
 
     @Override
     public void onEnable() {
@@ -86,29 +85,20 @@ public final class PandaCombatPlugin extends JavaPlugin {
                     : Database.sqlite(new File(getDataFolder(), "data.db"));
             db.migrate();
             storage = new Storage(db, getLogger());
-            instance = instanceId();
-            if (!storage.claimServer(settings.serverName, instance, System.currentTimeMillis(), CLAIM_STALE_MS)) {
-                getLogger().severe("server-name '" + settings.serverName + "' is in use by another running server on the same"
-                        + " database. Give this server its own server-name. PandaCombat is turning itself off.");
-                instance = null;
+            ServerName name = new ServerName(settings.serverName, instanceId(), storage, getLogger());
+            String refused = name.claim();
+            if (refused != null) {
+                getLogger().severe(refused + " PandaCombat is turning itself off.");
                 Bukkit.getPluginManager().disablePlugin(this);
                 return;
             }
+            serverName = name;
         } catch (Exception e) {
             getLogger().log(Level.SEVERE, "Storage could not start, PandaCombat is turning itself off", e);
             Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
-        heartbeat = sched.asyncTimer(15, 15, java.util.concurrent.TimeUnit.SECONDS, () -> {
-            try {
-                if (!storage.heartbeat(settings.serverName, instance, System.currentTimeMillis())) {
-                    getLogger().severe("Another server took over server-name '" + settings.serverName
-                            + "'. Two servers with one name will end and apply each other's combat loggers; give each its own name.");
-                }
-            } catch (SQLException e) {
-                getLogger().log(Level.WARNING, "Could not refresh the server-name claim", e);
-            }
-        });
+        serverName.start(sched);
 
         profiles = new Profiles();
         stats = new StatsService(profiles, storage);
@@ -200,9 +190,6 @@ public final class PandaCombatPlugin extends JavaPlugin {
         if (leaderboards != null) {
             leaderboards.stop();
         }
-        if (heartbeat != null) {
-            heartbeat.cancel();
-        }
         if (storage == null) {
             return;
         }
@@ -220,12 +207,8 @@ public final class PandaCombatPlugin extends JavaPlugin {
                 }
             }
         }
-        if (instance != null) {
-            try {
-                storage.releaseServer(settings.serverName, instance);
-            } catch (SQLException e) {
-                getLogger().log(Level.WARNING, "Could not release server-name '" + settings.serverName + "'", e);
-            }
+        if (serverName != null) {
+            serverName.stop();
         }
         storage.close();
     }
@@ -236,6 +219,10 @@ public final class PandaCombatPlugin extends JavaPlugin {
         Settings next = new Settings(getConfig());
         for (String problem : next.problems) {
             getLogger().warning("config.yml: " + problem);
+        }
+        if (!next.serverName.equals(serverName.name())) {
+            getLogger().warning("server-name changed to '" + next.serverName + "' in config.yml; that needs a restart."
+                    + " This server keeps using '" + serverName.name() + "' until then.");
         }
         settings = next;
         msg = new Messages(this);
@@ -260,6 +247,11 @@ public final class PandaCombatPlugin extends JavaPlugin {
         }
         c.setExecutor(executor);
         c.setTabCompleter(executor);
+    }
+
+    /** This server's server-name, fixed at startup. */
+    public ServerName serverName() {
+        return serverName;
     }
 
     public Sched sched() {

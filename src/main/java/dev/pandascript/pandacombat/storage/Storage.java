@@ -251,65 +251,96 @@ public final class Storage implements AutoCloseable {
 
     // ---- server names
 
+    /** Outcome of {@link #claimServer}. */
+    public enum Claim {
+        CLAIMED,
+        /** Another server installation holds the name and is alive. */
+        OTHER_SERVER,
+        /** This installation's instance id is alive in another session: a copied server folder, or a crash moments ago. */
+        SAME_FOLDER
+    }
+
+    /** The database's clock in milliseconds, so servers with different clocks agree on heartbeat ages. */
+    public long dbNow() throws SQLException {
+        String sql = db.kind() == Database.Kind.MYSQL
+                ? "SELECT CAST(UNIX_TIMESTAMP(NOW(3)) * 1000 AS SIGNED)"
+                : "SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+        try (Connection c = db.connection(); PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+
     /**
-     * Claims {@code name} for this server installation. Succeeds if nobody holds it, this installation already does,
-     * or the holder's last heartbeat is older than {@code staleMs}. Fails while another live server holds it.
+     * Claims {@code name} for this server installation ({@code instance}, kept in the plugin folder) and this run of it
+     * ({@code session}, new at every start). Succeeds if nobody holds the name, this run already does, or the holder's
+     * last heartbeat is older than {@code staleMs}.
      */
-    public boolean claimServer(String name, String instance, long now, long staleMs) throws SQLException {
+    public Claim claimServer(String name, String instance, String session, long now, long staleMs) throws SQLException {
         try (Connection c = db.connection()) {
             String holder = null;
+            String holderSession = null;
             long heartbeat = 0;
-            try (PreparedStatement ps = c.prepareStatement("SELECT instance, heartbeat FROM pc_servers WHERE name = ?")) {
+            try (PreparedStatement ps = c.prepareStatement("SELECT instance, session, heartbeat FROM pc_server_names WHERE name = ?")) {
                 ps.setString(1, name);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         holder = rs.getString(1);
-                        heartbeat = rs.getLong(2);
+                        holderSession = rs.getString(2);
+                        heartbeat = rs.getLong(3);
                     }
                 }
             }
             if (holder == null) {
-                try (PreparedStatement ps = c.prepareStatement("INSERT INTO pc_servers (name, instance, heartbeat) VALUES (?, ?, ?)")) {
+                try (PreparedStatement ps = c.prepareStatement("INSERT INTO pc_server_names (name, instance, session, heartbeat)"
+                        + " VALUES (?, ?, ?, ?)")) {
                     ps.setString(1, name);
                     ps.setString(2, instance);
-                    ps.setLong(3, now);
+                    ps.setString(3, session);
+                    ps.setLong(4, now);
                     ps.executeUpdate();
-                    return true;
+                    return Claim.CLAIMED;
                 } catch (SQLException e) {
-                    return false; // another server inserted it first
+                    return Claim.OTHER_SERVER; // another server inserted it first
                 }
             }
-            if (!holder.equals(instance) && now - heartbeat <= staleMs) {
-                return false;
+            boolean mine = holder.equals(instance) && holderSession.equals(session);
+            if (!mine && now - heartbeat <= staleMs) {
+                return holder.equals(instance) ? Claim.SAME_FOLDER : Claim.OTHER_SERVER;
             }
-            try (PreparedStatement ps = c.prepareStatement("UPDATE pc_servers SET instance = ?, heartbeat = ? WHERE name = ?"
-                    + " AND instance = ? AND heartbeat = ?")) {
+            try (PreparedStatement ps = c.prepareStatement("UPDATE pc_server_names SET instance = ?, session = ?, heartbeat = ?"
+                    + " WHERE name = ? AND instance = ? AND session = ? AND heartbeat = ?")) {
                 ps.setString(1, instance);
-                ps.setLong(2, now);
-                ps.setString(3, name);
-                ps.setString(4, holder);
-                ps.setLong(5, heartbeat);
-                return ps.executeUpdate() == 1;
+                ps.setString(2, session);
+                ps.setLong(3, now);
+                ps.setString(4, name);
+                ps.setString(5, holder);
+                ps.setString(6, holderSession);
+                ps.setLong(7, heartbeat);
+                return ps.executeUpdate() == 1 ? Claim.CLAIMED : Claim.OTHER_SERVER;
             }
         }
     }
 
-    /** Refreshes this installation's claim. False if another server has taken the name over. */
-    public boolean heartbeat(String name, String instance, long now) throws SQLException {
+    /** Refreshes this run's claim. False if another server or session has taken the name over. */
+    public boolean heartbeat(String name, String instance, String session, long now) throws SQLException {
         try (Connection c = db.connection();
-             PreparedStatement ps = c.prepareStatement("UPDATE pc_servers SET heartbeat = ? WHERE name = ? AND instance = ?")) {
+             PreparedStatement ps = c.prepareStatement("UPDATE pc_server_names SET heartbeat = ? WHERE name = ? AND instance = ?"
+                     + " AND session = ?")) {
             ps.setLong(1, now);
             ps.setString(2, name);
             ps.setString(3, instance);
+            ps.setString(4, session);
             return ps.executeUpdate() == 1;
         }
     }
 
-    public void releaseServer(String name, String instance) throws SQLException {
+    public void releaseServer(String name, String instance, String session) throws SQLException {
         try (Connection c = db.connection();
-             PreparedStatement ps = c.prepareStatement("DELETE FROM pc_servers WHERE name = ? AND instance = ?")) {
+             PreparedStatement ps = c.prepareStatement("DELETE FROM pc_server_names WHERE name = ? AND instance = ? AND session = ?")) {
             ps.setString(1, name);
             ps.setString(2, instance);
+            ps.setString(3, session);
             ps.executeUpdate();
         }
     }

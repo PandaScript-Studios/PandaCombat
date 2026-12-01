@@ -124,18 +124,25 @@ class StorageTest {
     }
 
     @Test
-    void serverNameCanOnlyBeHeldByOneLiveServer() throws Exception {
+    void serverNameCanOnlyBeHeldByOneLiveRun() throws Exception {
         long now = 1_000_000;
-        assertTrue(storage.claimServer("survival", "install-a", now, 60_000));
-        assertTrue(storage.claimServer("survival", "install-a", now + 5_000, 60_000), "a restart of the same server reclaims it");
-        assertFalse(storage.claimServer("survival", "install-b", now + 10_000, 60_000), "a second live server is refused");
-        assertTrue(storage.claimServer("lobby", "install-b", now + 10_000, 60_000));
-        assertTrue(storage.heartbeat("survival", "install-a", now + 30_000));
-        assertFalse(storage.heartbeat("survival", "install-b", now + 30_000));
-        assertTrue(storage.claimServer("survival", "install-b", now + 100_000, 60_000), "a dead holder's claim goes stale");
-        assertFalse(storage.heartbeat("survival", "install-a", now + 100_000), "the old holder learns it lost the name");
-        storage.releaseServer("survival", "install-b");
-        assertTrue(storage.claimServer("survival", "install-a", now + 100_001, 60_000));
+        assertEquals(Storage.Claim.CLAIMED, storage.claimServer("survival", "install-a", "run-1", now, 20_000));
+        assertEquals(Storage.Claim.CLAIMED, storage.claimServer("survival", "install-a", "run-1", now + 1_000, 20_000));
+        assertEquals(Storage.Claim.OTHER_SERVER, storage.claimServer("survival", "install-b", "run-9", now + 2_000, 20_000));
+        // A copied server folder has the same instance id but its own run: refused while the original is alive.
+        assertEquals(Storage.Claim.SAME_FOLDER, storage.claimServer("survival", "install-a", "run-2", now + 3_000, 20_000));
+        assertTrue(storage.heartbeat("survival", "install-a", "run-1", now + 10_000));
+        assertFalse(storage.heartbeat("survival", "install-a", "run-2", now + 10_000), "the copy can't heartbeat the original's claim");
+        // After a crash the old run's heartbeat goes stale and the restart takes the name.
+        assertEquals(Storage.Claim.CLAIMED, storage.claimServer("survival", "install-a", "run-2", now + 31_000, 20_000));
+        assertFalse(storage.heartbeat("survival", "install-a", "run-1", now + 31_000), "the old run learns it lost the name");
+        storage.releaseServer("survival", "install-a", "run-2");
+        assertEquals(Storage.Claim.CLAIMED, storage.claimServer("survival", "install-b", "run-9", now + 31_001, 20_000));
+    }
+
+    @Test
+    void databaseClockIsUsable() throws Exception {
+        assertTrue(Math.abs(storage.dbNow() - System.currentTimeMillis()) < 5_000);
     }
 
     private Storage.LoggerRow logger(String server) {

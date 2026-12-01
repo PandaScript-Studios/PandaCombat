@@ -108,7 +108,7 @@ public final class LoggerManager implements Listener {
     }
 
     private String server() {
-        return plugin.settings().serverName;
+        return plugin.serverName().name();
     }
 
     /**
@@ -154,6 +154,11 @@ public final class LoggerManager implements Listener {
         Bukkit.getPluginManager().callEvent(event);
         if (event.isCancelled()) {
             return SpawnResult.CANCELLED;
+        }
+        if (!plugin.serverName().held()) {
+            plugin.getLogger().warning("No combat logger for " + player.getName() + ": another server holds server-name '"
+                    + server() + "'. They are killed instead.");
+            return SpawnResult.FAILED;
         }
         if (mobDespawnsIn(player.getWorld())) {
             plugin.getLogger().warning("The combat logger mob (" + npcType() + ") can't stay in the peaceful world "
@@ -204,14 +209,14 @@ public final class LoggerManager implements Listener {
         return SpawnResult.SPAWNED;
     }
 
-    /** True if the NPC would be a monster in a peaceful world, where the game removes it at once. */
+    /** True if the NPC would be a hostile mob in a peaceful world, where the game removes it at once. */
     public boolean mobDespawnsIn(World world) {
         if (!plugin.settings().npcMobOnly && Compat.hasMannequin()) {
             return false;
         }
         Class<?> type = fallbackType().getEntityClass();
         return world.getDifficulty() == org.bukkit.Difficulty.PEACEFUL && type != null
-                && org.bukkit.entity.Monster.class.isAssignableFrom(type);
+                && org.bukkit.entity.Enemy.class.isAssignableFrom(type);
     }
 
     private LivingEntity spawnEntity(Player player, Location at, String id) {
@@ -296,7 +301,9 @@ public final class LoggerManager implements Listener {
                 }
             } catch (SQLException ex) {
                 a.state.set(EXPIRED);
+                // The write may have gone through with only its reply lost: end the row either way.
                 storage().moveLoggerLater(id, ALIVE, EXPIRED);
+                storage().moveLoggerLater(id, KILLED, EXPIRED);
                 plugin.getLogger().log(Level.SEVERE, "Could not store the death of " + a.row.name()
                         + "'s combat logger; nothing dropped and they keep their items", ex);
                 finish(a);
@@ -367,36 +374,49 @@ public final class LoggerManager implements Listener {
 
     // ---- the owner comes back
 
+    /** What {@link #onJoin} did. */
+    public enum JoinResult {
+        /** Nothing to punish (a standing NPC may have been removed). */
+        NONE,
+        /** A killed logger was applied: the player's inventory is gone and they die next tick. */
+        PUNISHED,
+        /** The database couldn't be read; the player is kicked and nothing was changed. */
+        FAILED
+    }
+
     /**
-     * On join, player's thread. Removes a still-standing NPC (the player keeps everything), or applies a killed one.
-     * Returns true if the player was punished. Reads the database on this thread: the answer must reflect a kill
-     * that happened a moment ago, while the player was still connecting.
+     * On join, player's thread. Applies a killed logger, or removes a still-standing NPC (the player keeps
+     * everything). Reads the database on this thread: the answer must reflect a kill that happened a moment ago,
+     * while the player was still connecting. The read comes first, so if it fails the NPC is left standing.
      */
-    public boolean onJoin(Player player) {
+    public JoinResult onJoin(Player player) {
         UUID uuid = player.getUniqueId();
         Active a = byOwner.get(uuid);
-        List<Storage.LoggerRow> killed;
+        boolean held = plugin.serverName().held();
+        List<Storage.LoggerRow> killed = List.of();
         try {
             if (a != null) {
                 synchronized (a) {
+                    if (held) {
+                        killed = storage().loggers(uuid, server(), KILLED);
+                    }
                     if (a.state.compareAndSet(ALIVE, RETURNED)) {
                         storage().moveLoggerLater(a.row.id(), ALIVE, RETURNED);
                         removeLater(a);
                         finish(a);
                         plugin.msg().send(player, "logger-returned");
                     }
-                    killed = storage().loggers(uuid, server(), KILLED);
                 }
-            } else {
+            } else if (held) {
                 killed = storage().loggers(uuid, server(), KILLED);
             }
         } catch (SQLException e) {
             plugin.getLogger().log(Level.SEVERE, "Could not check " + player.getName() + "'s combat loggers; kicking them so nothing is duplicated", e);
             player.kick(plugin.msg().get("login-failed"));
-            return true;
+            return JoinResult.FAILED;
         }
         if (killed.isEmpty()) {
-            return false;
+            return JoinResult.NONE;
         }
         player.getInventory().clear();
         player.setItemOnCursor(null);
@@ -409,14 +429,15 @@ public final class LoggerManager implements Listener {
             try {
                 storage().moveLogger(row.id(), KILLED, APPLIED, null);
             } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "Could not mark combat logger " + row.id()
-                        + " as applied; it will be applied again (to an empty inventory) at the next join", e);
+                storage().moveLoggerLater(row.id(), KILLED, APPLIED);
+                plugin.getLogger().log(Level.SEVERE, "Could not mark combat logger " + row.id() + " as applied right away;"
+                        + " it is queued to be marked again", e);
             }
         }
         Storage.LoggerRow last = killed.get(killed.size() - 1);
         plugin.msg().send(player, "logger-punished", "killer", last.killer() == null ? "-" : last.killer());
         plugin.sched().entityLater(player, 1, () -> player.setHealth(0));
-        return true;
+        return JoinResult.PUNISHED;
     }
 
     // ---- loaded and stray NPC entities

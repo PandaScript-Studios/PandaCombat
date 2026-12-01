@@ -46,7 +46,7 @@ public final class ConnectionListener implements Listener {
         }
         try {
             load(e.getUniqueId(), e.getName());
-        } catch (SQLException ex) {
+        } catch (SQLException | IllegalStateException ex) {
             plugin.getLogger().log(Level.SEVERE, "Could not load " + e.getName() + " from the database; refusing the login", ex);
             e.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, plugin.msg().get("login-failed"));
         }
@@ -61,7 +61,7 @@ public final class ConnectionListener implements Listener {
         plugin.storage().flush();
         Storage.PlayerRow row = plugin.storage().loadPlayer(uuid, name);
         Storage.SavedTag tag = plugin.storage().readTag(uuid, System.currentTimeMillis());
-        plugin.profiles().loaded(uuid, new Profiles.Joining(new Profile(row), tag));
+        plugin.profiles().loaded(uuid, new Profiles.Joining(new Profile(row), tag, System.currentTimeMillis()));
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -71,16 +71,19 @@ public final class ConnectionListener implements Listener {
 
     /** Sets up a player who is now in the world. Player's thread. */
     public void joined(Player player) {
-        Profiles.Joining data = plugin.profiles().join(player.getUniqueId());
+        Profiles.Joining data = plugin.profiles().join(player.getUniqueId(), System.currentTimeMillis());
         if (data == null) {
             plugin.getLogger().severe(player.getName() + " joined without their PandaCombat data loaded; kicking them so nothing is lost");
             player.kick(plugin.msg().get("login-failed"));
             return;
         }
-        boolean punished = plugin.loggers().onJoin(player);
+        LoggerManager.JoinResult loggers = plugin.loggers().onJoin(player);
+        if (loggers == LoggerManager.JoinResult.FAILED) {
+            return;
+        }
         Storage.SavedTag saved = data.tag();
         plugin.storage().deleteTag(player.getUniqueId());
-        if (!punished && saved != null) {
+        if (loggers == LoggerManager.JoinResult.NONE && saved != null) {
             Player opponent = saved.opponent() == null ? null : Bukkit.getPlayer(saved.opponent());
             plugin.combat().tag(player, opponent, saved.opponentName(), PlayerCombatTagEvent.Cause.RESTORED, saved.remainingMs());
         }
@@ -124,7 +127,9 @@ public final class ConnectionListener implements Listener {
             if (left != null) {
                 long remaining = left.remaining(System.currentTimeMillis());
                 if (remaining > 0) {
-                    plugin.storage().saveTag(uuid, new Storage.SavedTag(remaining, left.opponent(), left.opponentName()));
+                    Storage.SavedTag saved = new Storage.SavedTag(remaining, left.opponent(), left.opponentName());
+                    plugin.storage().saveTag(uuid, saved);
+                    plugin.profiles().leftWhileJoining(uuid, saved);
                 }
             }
         }
