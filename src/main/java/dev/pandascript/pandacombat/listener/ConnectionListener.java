@@ -128,8 +128,9 @@ public final class ConnectionListener implements Listener {
         Kick kick = kicks.remove(uuid);
         boolean beingKicked = plugin.pendingKicks().remove(uuid);
         Tag tag = plugin.combat().get(uuid);
-        if (tag != null && !beingKicked) {
-            Settings.Punishment punishment = Bukkit.isStopping() || exempt(kick, e.getReason())
+        if (tag != null) {
+            // A player PandaCombat itself is kicking isn't combat logging; their tag is still saved.
+            Settings.Punishment punishment = beingKicked || Bukkit.isStopping() || exempt(kick, e.getReason())
                     ? Settings.Punishment.NONE : plugin.settings().punishment;
             if (punishment == Settings.Punishment.NPC) {
                 LoggerManager.SpawnResult result = plugin.loggers().spawn(player);

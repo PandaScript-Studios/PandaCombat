@@ -4,6 +4,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
+import org.bukkit.event.player.PlayerKickEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
@@ -11,8 +12,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * Lab only: holds a login between PandaCombat's prelogin and the join, so the harness can act in that gap.
- * labdelay.txt in the server folder holds lines of "<player> <seconds>".
+ * Lab only. Holds a login between PandaCombat's prelogin and the join, so the harness can act in that gap
+ * (labdelay.txt in the server folder: lines of "<player> <seconds>"), and cancels kicks of players listed in
+ * labnokick.txt (one name per line), to keep a player in the state just before a kick.
  */
 public final class LabDelay extends JavaPlugin implements Listener {
 
@@ -33,6 +35,15 @@ public final class LabDelay extends JavaPlugin implements Listener {
                 getLogger().info("Holding " + e.getName() + "'s login for " + parts[1] + "s");
                 Thread.sleep(Long.parseLong(parts[1]) * 1000);
             }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onKick(PlayerKickEvent e) throws IOException {
+        Path file = Path.of("labnokick.txt");
+        if (Files.exists(file) && Files.readAllLines(file).stream().anyMatch(l -> l.trim().equalsIgnoreCase(e.getPlayer().getName()))) {
+            getLogger().info("Cancelled the kick of " + e.getPlayer().getName());
+            e.setCancelled(true);
         }
     }
 }

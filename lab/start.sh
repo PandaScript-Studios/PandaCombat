@@ -30,7 +30,7 @@ fi
 if [ "$RUN" = run ]; then cp "$LAB/jars/PlaceholderAPI.jar" "$DIR/plugins/PlaceholderAPI.jar"; fi
 # LabDelay (lab/labdelay/build.sh) holds chosen logins between prelogin and join.
 cp "$LAB/jars/LabDelay.jar" "$DIR/plugins/LabDelay.jar"
-rm -f "$DIR/labdelay.txt"
+rm -f "$DIR/labdelay.txt" "$DIR/labnokick.txt"
 # WG=1 adds WorldGuard and WorldEdit (Paper only) for the worldguard step.
 if [ "${WG:-0}" = 1 ]; then cp "$LAB/jars/WorldGuard.jar" "$LAB/jars/WorldEdit.jar" "$DIR/plugins/"; else rm -f "$DIR/plugins/WorldGuard.jar" "$DIR/plugins/WorldEdit.jar"; fi
 cd "$DIR"

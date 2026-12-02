@@ -882,6 +882,71 @@ async function kickrace() {
   rcon('minecraft:kill @e[type=minecraft:item]');
 }
 
+/**
+ * Final review #2/#3 (Folia): a player PandaCombat is kicking stays in its pending state (LabDelay cancels the kick
+ * here, as any plugin could). They must not move items: not onto an armor stand, not by dropping, and they take no
+ * damage. When they finally leave, no combat-log punishment runs; the killed logger applies on their next join.
+ */
+async function pending() {
+  if (RUN_NAME !== 'run-folia') { log('pending: Folia only (Paper kicks at once, so there is no pending state)'); return; }
+  let [A, B] = await loggerKit(['minecraft:give Alpha minecraft:golden_helmet']);
+  await hold(A, 'golden_helmet');
+  rcon('minecraft:give Bravo minecraft:netherite_sword[enchantments={sharpness:5}]');
+  await hold(B, 'netherite_sword');
+  await quit(A);
+  await waitFor(() => !!npcNear(B), 3000);
+  check('pending: Alpha\'s logger killed', await killNpc(B));
+  const where = new Vec3(0, -60, 8);
+  for (const e of groundItems(B, where, 16)) { rcon(`minecraft:tp Bravo ${e.position.x} -60 ${e.position.z}`); await sleep(1200); }
+  await waitFor(() => count(B, 'diamond') === 10, 3000);
+  rcon('minecraft:tp Bravo 4 -60 2');
+  const occurrences = (re) => (serverLog().match(re) || []).length;
+  const lost0 = occurrences(/Another server took over server-name 'lab'/g);
+  const back0 = occurrences(/is this server's again/g);
+  fs.writeFileSync(path.join(RUN, 'labnokick.txt'), 'Alpha\n');
+  holdLogin('Alpha', 10);
+  const joining = join('Alpha');
+  await sleep(1500);
+  sql(`UPDATE pc_server_names SET session='intruder', heartbeat=${dbNow() + 600000} WHERE name='lab'`);
+  await waitFor(() => occurrences(/Another server took over server-name 'lab'/g) > lost0, 9000);
+  A = await joining;
+  releaseLogins();
+  await sleep(1500);
+  check('pending: Alpha is in the world, kick cancelled', !A._client.ended && /Cancelled the kick of Alpha/.test(serverLog()));
+  const at = A.entity.position;
+  rcon(`minecraft:summon minecraft:armor_stand ${at.x.toFixed(1)} -60 ${(at.z + 2).toFixed(1)}`);
+  const stand = await (async () => { await waitFor(() => Object.values(A.entities).some((e) => e.name === 'armor_stand'), 4000); return Object.values(A.entities).find((e) => e.name === 'armor_stand'); })();
+  await hold(A, 'golden_helmet');
+  await A.lookAt(stand.position.offset(0, 1.6, 0), true);
+  try { await A.activateEntityAt(stand, stand.position.offset(0, 1.7, 0)); } catch (e) { log('activateEntityAt:', e.message); }
+  try { await A.activateEntity(stand); } catch (e) { log('activateEntity:', e.message); }
+  await sleep(1500);
+  const standGear = Object.values(B.entities).find((e) => e.name === 'armor_stand');
+  const worn = standGear ? (standGear.equipment || []).filter(Boolean).map((i) => i.name) : ['?'];
+  check('pending: no item goes onto an armor stand', worn.length === 0 && count(A, 'golden_helmet') === 1, `stand ${worn.join(',')}; Alpha ${items(A)}`);
+  A._client.write('block_dig', { status: 3, location: { x: 0, y: 0, z: 0 }, face: 0, sequence: 0 });
+  await sleep(1000);
+  check('pending: dropping does nothing', count(A, 'golden_helmet') === 1, items(A));
+  const h0 = A.health;
+  rcon('minecraft:damage Alpha 4 minecraft:generic'); await sleep(1000);
+  check('pending: no damage of any cause', A.health === h0, `${h0} -> ${A.health}`);
+  // Let the kick through and give the name back.
+  fs.rmSync(path.join(RUN, 'labnokick.txt'), { force: true });
+  sql("UPDATE pc_server_names SET heartbeat=0 WHERE name='lab'");
+  await waitFor(() => occurrences(/is this server's again/g) > back0, 12000);
+  const n0 = loggerStates('Alpha').length;
+  rcon('minecraft:kick Alpha'); await sleep(2000);
+  delete bots.Alpha;
+  check('pending: leaving while being kicked is not combat logging (no new NPC)', loggerStates('Alpha').length === n0 && !npcNear(B));
+  A = await join('Alpha');
+  check('pending: the killed logger applies on the next join', await waitFor(() => chatHas(A, /killed your stand-in/), 4000) && await waitFor(() => A.deaths > 0, 4000));
+  await sleep(1500);
+  for (const e of groundItems(B, where, 20)) { rcon(`minecraft:tp Bravo ${e.position.x} -60 ${e.position.z}`); await sleep(1200); }
+  check('pending: exactly 10 diamonds and no helmet copy', count(B, 'diamond') === 10 && count(A, 'diamond') === 0 && count(A, 'golden_helmet') === 0,
+    `Bravo ${count(B, 'diamond')} diamonds, ${count(B, 'golden_helmet')} helmets; Alpha ${items(A)}`);
+  rcon('minecraft:kill @e[type=minecraft:item]', 'minecraft:kill @e[type=minecraft:armor_stand]');
+}
+
 /** A crash that loses instance-id: the restart waits for the old claim to go stale instead of refusing (second review #8). */
 async function claimretry() {
   for (const b of Object.values(bots)) { b._client.end(); delete bots[b.username]; }
@@ -926,9 +991,9 @@ async function clone() {
 }
 
 const steps = { setup, tag, blocker, items: items_, effects, protection, toggle, stats, display, zone, explosions,
-  npckill, npcexpire, npcreturn, kick, restart, crash1, crash2, boot, joinrace, tagabort, portal, npctotem, duplogin, peaceful, worldguard, rename, takeover, claimretry, clone, kickrace };
+  npckill, npcexpire, npcreturn, kick, restart, crash1, crash2, boot, joinrace, tagabort, portal, npctotem, duplogin, peaceful, worldguard, rename, takeover, claimretry, clone, kickrace, pending };
 const ALL = ['setup', 'tag', 'blocker', 'items', 'effects', 'protection', 'toggle', 'stats', 'display', 'zone', 'explosions',
-  'npckill', 'npcexpire', 'npcreturn', 'kick', 'joinrace', 'tagabort', 'npctotem', 'duplogin', 'peaceful', 'portal', 'rename', 'takeover', 'kickrace', 'restart', 'crash1', 'crash2', 'claimretry'];
+  'npckill', 'npcexpire', 'npcreturn', 'kick', 'joinrace', 'tagabort', 'npctotem', 'duplogin', 'peaceful', 'portal', 'rename', 'takeover', 'kickrace', 'pending', 'restart', 'crash1', 'crash2', 'claimretry'];
 
 (async () => {
   const which = process.argv[2] || 'all';

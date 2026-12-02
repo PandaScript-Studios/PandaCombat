@@ -97,6 +97,8 @@ public final class LoggerManager implements Listener {
     private final Map<String, Active> byId = new ConcurrentHashMap<>();
     private final Map<UUID, Active> byOwner = new ConcurrentHashMap<>();
     private final java.util.Set<String> voided = ConcurrentHashMap.newKeySet();
+    /** One void-logger retry at a time: during a database outage each one waits out the connection timeout. */
+    private final java.util.concurrent.atomic.AtomicBoolean voidRetry = new java.util.concurrent.atomic.AtomicBoolean();
     private Sched.Cancellable sweeper;
 
     public LoggerManager(PandaCombatPlugin plugin) {
@@ -352,8 +354,14 @@ public final class LoggerManager implements Listener {
 
     /** Ends NPCs whose own timer can't run (their chunk unloaded). Global thread. */
     private void sweep() {
-        if (!voided.isEmpty()) {
-            plugin.sched().async(this::endVoided);
+        if (!voided.isEmpty() && voidRetry.compareAndSet(false, true)) {
+            plugin.sched().async(() -> {
+                try {
+                    endVoided();
+                } finally {
+                    voidRetry.set(false);
+                }
+            });
         }
         long now = System.currentTimeMillis();
         for (Active a : byId.values()) {
@@ -466,9 +474,11 @@ public final class LoggerManager implements Listener {
 
     /** The player's KILLED loggers on this server, minus ones this run knows dropped nothing. */
     private List<Storage.LoggerRow> waiting(UUID uuid) throws SQLException {
+        // Taken before the query: a logger that endVoided settles meanwhile must still be skipped.
+        java.util.Set<String> skip = java.util.Set.copyOf(voided);
         List<Storage.LoggerRow> out = new java.util.ArrayList<>();
         for (Storage.LoggerRow row : storage().loggers(uuid, server(), KILLED)) {
-            if (voided.contains(row.id())) {
+            if (skip.contains(row.id())) {
                 storage().moveLoggerLater(row.id(), KILLED, EXPIRED);
             } else {
                 out.add(row);

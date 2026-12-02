@@ -43,6 +43,10 @@ The wall exists only on the tagged player's screen; the server never places real
 
 Newbie protection uses the vanilla play-time statistic. Players who already have more than `newbie-protection.minutes` of play time aren't new.
 
+## Why was a player kicked with "couldn't load your data"?
+
+PandaCombat kicks a joining player when it can't settle their combat loggers safely (the database didn't answer, or another server holds this `server-name`). If another plugin cancels that kick, the player stays online but can't move items, interact, take damage or use commands until they leave. A login that takes more than 30 minutes (a very slow resource-pack download) has its data loaded again when the player joins.
+
 ## Do Citizens NPCs get tagged?
 
 No. Entities that are players with `NPC` metadata are never tagged or protected.

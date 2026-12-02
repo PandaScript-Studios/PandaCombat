@@ -10,6 +10,10 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
+import org.bukkit.event.player.PlayerInteractAtEntityEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
@@ -138,9 +142,37 @@ public final class PendingKicks implements Listener {
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
-    public void onDamage(EntityDamageByEntityEvent e) {
-        if (pending.contains(e.getEntity().getUniqueId()) || pending.contains(e.getDamager().getUniqueId())) {
+    public void onInteractAt(PlayerInteractAtEntityEvent e) {
+        hold(e);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onArmorStand(PlayerArmorStandManipulateEvent e) {
+        hold(e);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onDamaged(EntityDamageEvent e) {
+        if (pending.contains(e.getEntity().getUniqueId())) {
             e.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onDamage(EntityDamageByEntityEvent e) {
+        if (pending.contains(e.getDamager().getUniqueId())) {
+            e.setCancelled(true);
+        }
+    }
+
+    /** If a pending player dies anyway (a plugin setting their health), nothing drops. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onDeath(PlayerDeathEvent e) {
+        if (pending.contains(e.getEntity().getUniqueId())) {
+            e.setKeepInventory(true);
+            e.getDrops().clear();
+            e.setKeepLevel(true);
+            e.setDroppedExp(0);
         }
     }
 }
