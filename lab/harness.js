@@ -827,6 +827,61 @@ async function takeover() {
   rcon('minecraft:kill @e[type=minecraft:item]');
 }
 
+/**
+ * Final review #1: the name is lost while Alpha is between prelogin and join, so the join has to kick them with a
+ * killed logger unapplied. On Folia the kick waits a tick and their packets come first: the bot drops its held
+ * stack the moment it lands in the world. The 10 diamonds must still exist exactly once.
+ */
+async function kickrace() {
+  let [A, B] = await loggerKit();
+  await hold(A, 'diamond');
+  rcon('minecraft:give Bravo minecraft:netherite_sword[enchantments={sharpness:5}]');
+  await hold(B, 'netherite_sword');
+  await quit(A);
+  await waitFor(() => !!npcNear(B), 3000);
+  check('kickrace: Alpha\'s logger killed', await killNpc(B));
+  const where = new Vec3(0, -60, 8);
+  for (const e of groundItems(B, where, 16)) { rcon(`minecraft:tp Bravo ${e.position.x} -60 ${e.position.z}`); await sleep(1200); }
+  check('kickrace: Bravo picked up the logger\'s 10 diamonds', await waitFor(() => count(B, 'diamond') === 10, 3000), count(B, 'diamond'));
+  rcon('minecraft:tp Bravo 6 -60 8');
+  const occurrences = (re) => (serverLog().match(re) || []).length;
+  const lost0 = occurrences(/Another server took over server-name 'lab'/g);
+  const kicks0 = occurrences(/has a killed combat logger, but another server holds server-name 'lab'; kicking/g);
+  const back0 = occurrences(/is this server's again/g);
+  holdLogin('Alpha', 10);
+  let dropper = null;
+  const joining = join('Alpha', (b) => {
+    dropper = b;
+    b._client.on('login', () => {
+      try { b._client.write('player_loaded', {}); } catch (e) { /* older version */ }
+      for (let i = 0; i < 400; i++) {
+        setTimeout(() => {
+          try { b._client.write('block_dig', { status: 3, location: { x: 0, y: 0, z: 0 }, face: 0, sequence: 0 }); } catch (e) { /* gone */ }
+        }, i * 2);
+      }
+      b.on('heldItemChanged', (it) => { b.heldLog = (b.heldLog || []).concat(it ? it.name : 'empty'); });
+    });
+  }).catch(() => {});
+  await sleep(1500); // Alpha's prelogin has passed and is being held
+  sql(`UPDATE pc_server_names SET session='intruder', heartbeat=${dbNow() + 600000} WHERE name='lab'`);
+  check('kickrace: name lost while Alpha is logging in', await waitFor(() => occurrences(/Another server took over server-name 'lab'/g) > lost0, 9000));
+  await joining;
+  await waitFor(() => dropper && dropper._client.ended, 15000);
+  releaseLogins();
+  log('kickrace: held item seen by the kicked client:', JSON.stringify(dropper && dropper.heldLog));
+  check('kickrace: Alpha kicked at join', occurrences(/has a killed combat logger, but another server holds server-name 'lab'; kicking/g) > kicks0);
+  sql("UPDATE pc_server_names SET heartbeat=0 WHERE name='lab'");
+  await waitFor(() => occurrences(/is this server's again/g) > back0, 12000);
+  A = await join('Alpha');
+  check('kickrace: punished once the name is back', await waitFor(() => chatHas(A, /killed your stand-in/), 4000) && await waitFor(() => A.deaths > 0, 4000));
+  await sleep(1500);
+  for (const e of groundItems(B, where, 20)) { rcon(`minecraft:tp Bravo ${e.position.x} -60 ${e.position.z}`); await sleep(1200); }
+  await sleep(800);
+  check('kickrace: exactly 10 diamonds exist (Bravo 10, Alpha 0, none dropped while being kicked)', count(B, 'diamond') === 10 && count(A, 'diamond') === 0,
+    `Bravo ${count(B, 'diamond')}, Alpha ${count(A, 'diamond')}`);
+  rcon('minecraft:kill @e[type=minecraft:item]');
+}
+
 /** A crash that loses instance-id: the restart waits for the old claim to go stale instead of refusing (second review #8). */
 async function claimretry() {
   for (const b of Object.values(bots)) { b._client.end(); delete bots[b.username]; }
@@ -871,9 +926,9 @@ async function clone() {
 }
 
 const steps = { setup, tag, blocker, items: items_, effects, protection, toggle, stats, display, zone, explosions,
-  npckill, npcexpire, npcreturn, kick, restart, crash1, crash2, boot, joinrace, tagabort, portal, npctotem, duplogin, peaceful, worldguard, rename, takeover, claimretry, clone };
+  npckill, npcexpire, npcreturn, kick, restart, crash1, crash2, boot, joinrace, tagabort, portal, npctotem, duplogin, peaceful, worldguard, rename, takeover, claimretry, clone, kickrace };
 const ALL = ['setup', 'tag', 'blocker', 'items', 'effects', 'protection', 'toggle', 'stats', 'display', 'zone', 'explosions',
-  'npckill', 'npcexpire', 'npcreturn', 'kick', 'joinrace', 'tagabort', 'npctotem', 'duplogin', 'peaceful', 'portal', 'rename', 'takeover', 'restart', 'crash1', 'crash2', 'claimretry'];
+  'npckill', 'npcexpire', 'npcreturn', 'kick', 'joinrace', 'tagabort', 'npctotem', 'duplogin', 'peaceful', 'portal', 'rename', 'takeover', 'kickrace', 'restart', 'crash1', 'crash2', 'claimretry'];
 
 (async () => {
   const which = process.argv[2] || 'all';

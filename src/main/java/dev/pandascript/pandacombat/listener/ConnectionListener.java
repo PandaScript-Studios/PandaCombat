@@ -87,9 +87,15 @@ public final class ConnectionListener implements Listener {
     public void joined(Player player) {
         Profiles.Joining data = plugin.profiles().join(player.getUniqueId(), System.currentTimeMillis());
         if (data == null) {
-            plugin.getLogger().severe(player.getName() + " joined without their PandaCombat data loaded; kicking them so nothing is lost");
-            plugin.loggers().kickSoon(player);
-            return;
+            // Prelogin's data is missing or too old (a very long login): load it now, on this thread.
+            try {
+                load(player.getUniqueId(), player.getName());
+            } catch (SQLException | IllegalStateException e) {
+                plugin.getLogger().log(Level.SEVERE, "Could not load " + player.getName() + "; kicking them so nothing is lost", e);
+                plugin.pendingKicks().kick(player);
+                return;
+            }
+            data = plugin.profiles().join(player.getUniqueId(), System.currentTimeMillis());
         }
         LoggerManager.JoinResult loggers = plugin.loggers().onJoin(player);
         if (loggers == LoggerManager.JoinResult.FAILED) {
@@ -120,8 +126,9 @@ public final class ConnectionListener implements Listener {
         Player player = e.getPlayer();
         UUID uuid = player.getUniqueId();
         Kick kick = kicks.remove(uuid);
+        boolean beingKicked = plugin.pendingKicks().remove(uuid);
         Tag tag = plugin.combat().get(uuid);
-        if (tag != null) {
+        if (tag != null && !beingKicked) {
             Settings.Punishment punishment = Bukkit.isStopping() || exempt(kick, e.getReason())
                     ? Settings.Punishment.NONE : plugin.settings().punishment;
             if (punishment == Settings.Punishment.NPC) {

@@ -8,6 +8,7 @@ import dev.pandascript.pandacombat.config.Settings;
 import dev.pandascript.pandacombat.hook.Placeholders;
 import dev.pandascript.pandacombat.listener.ConnectionListener;
 import dev.pandascript.pandacombat.listener.FightListener;
+import dev.pandascript.pandacombat.listener.PendingKicks;
 import dev.pandascript.pandacombat.logger.LoggerManager;
 import dev.pandascript.pandacombat.logger.ServerName;
 import dev.pandascript.pandacombat.protect.Protection;
@@ -61,6 +62,7 @@ public final class PandaCombatPlugin extends JavaPlugin {
     private EffectBans effects;
     private UpdateChecker updates;
     private ServerName serverName;
+    private PendingKicks pendingKicks;
 
     @Override
     public void onEnable() {
@@ -126,7 +128,8 @@ public final class PandaCombatPlugin extends JavaPlugin {
         }
 
         ConnectionListener connections = new ConnectionListener(this);
-        listen(connections, attribution, protection, new FightListener(this, attribution), loggers, zones, itemRules,
+        pendingKicks = new PendingKicks(this);
+        listen(pendingKicks, connections, attribution, protection, new FightListener(this, attribution), loggers, zones, itemRules,
                 effects, new CommandBlocker(this));
         command("combat", new CombatCommand(this));
         command("pvp", new PvpCommand(this));
@@ -247,6 +250,10 @@ public final class PandaCombatPlugin extends JavaPlugin {
         }
         c.setExecutor(executor);
         c.setTabCompleter(executor);
+    }
+
+    public PendingKicks pendingKicks() {
+        return pendingKicks;
     }
 
     /** This server's server-name, fixed at startup. */

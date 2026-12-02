@@ -352,6 +352,9 @@ public final class LoggerManager implements Listener {
 
     /** Ends NPCs whose own timer can't run (their chunk unloaded). Global thread. */
     private void sweep() {
+        if (!voided.isEmpty()) {
+            plugin.sched().async(this::endVoided);
+        }
         long now = System.currentTimeMillis();
         for (Active a : byId.values()) {
             if (now > a.row.expires() + SWEEP_GRACE_MS && a.state.compareAndSet(ALIVE, EXPIRED)) {
@@ -420,7 +423,7 @@ public final class LoggerManager implements Listener {
             }
         } catch (SQLException e) {
             plugin.getLogger().log(Level.SEVERE, "Could not check " + player.getName() + "'s combat loggers; kicking them so nothing is duplicated", e);
-            kickSoon(player);
+            plugin.pendingKicks().kick(player);
             return JoinResult.FAILED;
         }
         if (killed.isEmpty()) {
@@ -448,6 +451,19 @@ public final class LoggerManager implements Listener {
         return JoinResult.PUNISHED;
     }
 
+    /** Ends void loggers (KILLED write of unknown outcome, nothing dropped) as EXPIRED. Not on a game thread. */
+    private synchronized void endVoided() {
+        for (String id : voided) {
+            try {
+                storage().moveLogger(id, ALIVE, EXPIRED, null);
+                storage().moveLogger(id, KILLED, EXPIRED, null);
+                voided.remove(id);
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.WARNING, "Could not end void combat logger " + id + " yet; trying again", e);
+            }
+        }
+    }
+
     /** The player's KILLED loggers on this server, minus ones this run knows dropped nothing. */
     private List<Storage.LoggerRow> waiting(UUID uuid) throws SQLException {
         List<Storage.LoggerRow> out = new java.util.ArrayList<>();
@@ -465,7 +481,7 @@ public final class LoggerManager implements Listener {
     private JoinResult unavailable(Player player) {
         plugin.getLogger().severe(player.getName() + " has a killed combat logger, but another server holds server-name '"
                 + server() + "'; kicking them until this server has its name back.");
-        kickSoon(player);
+        plugin.pendingKicks().kick(player);
         return JoinResult.FAILED;
     }
 
@@ -474,16 +490,7 @@ public final class LoggerManager implements Listener {
      * Such logins are refused here; {@link #onJoin} still catches the name being lost between prelogin and join.
      */
     public boolean heldOff(UUID player) throws SQLException {
-        return !plugin.serverName().held() && !storage().loggers(player, server(), KILLED).isEmpty();
-    }
-
-    /** Kicks a joining player. Folia can't remove a player during their own join event, so there it waits a tick. */
-    public void kickSoon(Player player) {
-        if (Sched.isFolia()) {
-            plugin.sched().entityLater(player, 1, () -> player.kick(plugin.msg().get("login-failed")));
-        } else {
-            player.kick(plugin.msg().get("login-failed"));
-        }
+        return !plugin.serverName().held() && !waiting(player).isEmpty();
     }
 
     // ---- loaded and stray NPC entities
@@ -568,6 +575,11 @@ public final class LoggerManager implements Listener {
     public void shutdown() {
         if (sweeper != null) {
             sweeper.cancel();
+        }
+        endVoided();
+        if (!voided.isEmpty()) {
+            plugin.getLogger().severe("Combat logger(s) " + voided + " died without dropping anything but are still KILLED in"
+                    + " the database; set their state to EXPIRED in pc_loggers before their owners join.");
         }
         for (Active a : byId.values()) {
             if (!a.state.compareAndSet(ALIVE, EXPIRED)) {
